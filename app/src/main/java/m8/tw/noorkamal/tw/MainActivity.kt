@@ -1,0 +1,128 @@
+package m8.tw.noorkamal.tw
+
+import m8.tw.noorkamal.tw.ui.ChatPage
+
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import m8.tw.noorkamal.tw.system.ShizukuBridge
+import m8.tw.noorkamal.tw.service.FloatingBubbleService
+import m8.tw.noorkamal.tw.ui.StarkDashboardScreen
+import m8.tw.noorkamal.tw.ui.theme.*
+
+class MainActivity : ComponentActivity() {
+
+    companion object {
+        @Volatile
+        var isAppForeground: Boolean = true
+            private set
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isAppForeground = true
+        FloatingBubbleService.onAppVisibilityChanged(true)
+    }
+
+    override fun onStop() {
+        isAppForeground = false
+        FloatingBubbleService.onAppVisibilityChanged(false)
+        super.onStop()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // Initialize Shizuku ADB & Root Shell Bridge
+        ShizukuBridge.init()
+
+        enableEdgeToEdge()
+        setContent {
+            val themePrefs = getSharedPreferences("tw_appearance", MODE_PRIVATE)
+            val darkThemeState = remember {
+                mutableStateOf(themePrefs.getBoolean("dark_theme", true))
+            }
+            TWTheme(darkTheme = darkThemeState.value) {
+                StarkMainScreen(
+                    isDarkTheme = darkThemeState.value,
+                    onThemeChange = { enabled ->
+                        darkThemeState.value = enabled
+                        themePrefs.edit().putBoolean("dark_theme", enabled).apply()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun StarkMainScreen(
+    isDarkTheme: Boolean,
+    onThemeChange: (Boolean) -> Unit
+) {
+    // 0 = Command Deck, 1 = Settings
+    var currentTab by remember { mutableIntStateOf(0) }
+
+    BackHandler(enabled = currentTab != 0) {
+        currentTab = 0
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {}
+    ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = paddingValues.calculateBottomPadding())
+        ) {
+            AnimatedContent(
+                targetState = currentTab,
+                transitionSpec = {
+                    if (targetState > initialState) {
+                        slideInHorizontally { width -> width } + fadeIn() togetherWith
+                                slideOutHorizontally { width -> -width } + fadeOut()
+                    } else {
+                        slideInHorizontally { width -> -width } + fadeIn() togetherWith
+                                slideOutHorizontally { width -> width } + fadeOut()
+                    }
+                },
+                label = "deckTabTransition"
+            ) { tab ->
+                when (tab) {
+                    0 -> StarkDashboardScreen(
+                        onNavigateToProtocols = { currentTab = 1 },
+                        onNavigateToSettings = { currentTab = 1 },
+                        onNavigateToChat = { currentTab = 2 }
+                    )
+                    1 -> AgentSettingsScreen(
+                        onBack = { currentTab = 0 },
+                        isDarkTheme = isDarkTheme,
+                        onThemeChange = onThemeChange
+                    )
+                    2 -> ChatPage(onBack = { currentTab = 0 })
+                }
+            }
+        }
+    }
+}

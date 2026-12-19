@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">TW</string>
+    <string name="accessibility_service_description">Enable TW to automatically perform actions and navigate apps on your behalf.</string>
+    <string name="agent_service_name">TW Agent Service</string>
+</resources>

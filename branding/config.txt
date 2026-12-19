@@ -1,0 +1,38 @@
+# =====================================================
+# TW Branding Configuration
+# =====================================================
+# Edit these values and run the TW Android Build workflow
+# The APK will be built with your custom branding!
+# =====================================================
+
+# App display name (shown on phone home screen)
+APP_NAME=TW
+
+# Application package name (unique identifier)
+PACKAGE_NAME=m8.tw.noorkamal.tw
+
+# Version shown to users (e.g., 1.0, 2.0-beta, 1.5.0)
+VERSION_NAME=2.1.0
+
+# Internal version code (must be integer, increase each release)
+VERSION_CODE=3
+
+# Minimum Android SDK level (24 = Android 7.0 Nougat)
+MIN_SDK=24
+
+# Target Android SDK level (35 = Android 15)
+TARGET_SDK=36
+
+# Accessibility service label (shown in settings)
+ACCESSIBILITY_LABEL=TW Accessibility Service
+
+# Accessibility service description
+ACCESSIBILITY_DESC=Enable TW to perform actions and navigate apps with your permission.
+
+# =====================================================
+# Logo Instructions
+# =====================================================
+# Place your logo.png in this same folder (branding/)
+# Recommended: 512x512 PNG with transparent background
+# The workflow will automatically use it for the app icon
+# =====================================================

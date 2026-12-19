@@ -1,0 +1,899 @@
+package m8.tw.noorkamal.tw
+
+import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import android.view.accessibility.AccessibilityManager
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.animation.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import m8.tw.noorkamal.tw.ai.GroqApiClient
+import m8.tw.noorkamal.tw.ai.ModelInfo
+import m8.tw.noorkamal.tw.audio.SoundEffectsManager
+import m8.tw.noorkamal.tw.data.ConversationHistoryStore
+import m8.tw.noorkamal.tw.receiver.TWDeviceAdminReceiver
+import m8.tw.noorkamal.tw.security.SecureKeyStore
+import m8.tw.noorkamal.tw.service.AutoAgentService
+import m8.tw.noorkamal.tw.service.FloatingBubbleService
+import m8.tw.noorkamal.tw.service.TWNotificationListenerService
+import m8.tw.noorkamal.tw.system.ShizukuBridge
+import m8.tw.noorkamal.tw.ui.theme.*
+import kotlinx.coroutines.launch
+import rikka.shizuku.Shizuku
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AgentSettingsScreen(
+    onBack: () -> Unit,
+    isDarkTheme: Boolean,
+    onThemeChange: (Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var refreshKey by remember { mutableIntStateOf(0) }
+
+    // Auto-refresh permission status whenever user returns to the app
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshKey++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val isAccessibilityEnabled = remember(refreshKey) { checkAccessibilityEnabled(context) }
+    val hasOverlayPermission = remember(refreshKey) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(context) else true
+    }
+    var hasAudioPermission by remember(refreshKey) {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted -> hasAudioPermission = isGranted; if (isGranted) refreshKey++ }
+
+    val isShizukuAvailable = remember(refreshKey) { ShizukuBridge.isShizukuAvailable() }
+    val hasShizukuPermission = remember(refreshKey) { ShizukuBridge.hasShizukuPermission() }
+    val isDeviceAdminActive = remember(refreshKey) { TWDeviceAdminReceiver.isDeviceAdminActive(context) }
+    val isNotificationAccessGranted = remember(refreshKey) { TWNotificationListenerService.isNotificationAccessGranted(context) }
+
+    val hasTelecomPermissions = remember(refreshKey) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+    }
+
+    val telecomPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { refreshKey++ }
+
+    var hasCameraPermission by remember(refreshKey) {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted -> hasCameraPermission = isGranted; if (isGranted) refreshKey++ }
+
+    DisposableEffect(Unit) {
+        val permissionListener = Shizuku.OnRequestPermissionResultListener { _, grantResult ->
+            if (grantResult == PackageManager.PERMISSION_GRANTED) {
+                refreshKey++
+            }
+        }
+        val binderListener = Shizuku.OnBinderReceivedListener {
+            refreshKey++
+        }
+        ShizukuBridge.addPermissionResultListener(permissionListener)
+        try { Shizuku.addBinderReceivedListenerSticky(binderListener) } catch (_: Exception) {}
+        onDispose {
+            ShizukuBridge.removePermissionResultListener(permissionListener)
+            try { Shizuku.removeBinderReceivedListener(binderListener) } catch (_: Exception) {}
+        }
+    }
+
+    var agentEnabled by remember { mutableStateOf(SecureKeyStore.isAgentEnabled(context)) }
+    val allReady = isAccessibilityEnabled && hasOverlayPermission && hasAudioPermission
+
+    // Engine Mode: Gemini Live API vs Groq
+    var engineMode by remember { mutableStateOf(SecureKeyStore.getEngineMode(context)) }
+
+    // Gemini Live configuration
+    var geminiApiKey by remember { mutableStateOf(SecureKeyStore.getGeminiApiKey(context) ?: "") }
+    var geminiModel by remember { mutableStateOf(SecureKeyStore.getGeminiLiveModel(context)) }
+    var geminiVoice by remember { mutableStateOf(SecureKeyStore.getGeminiVoice(context)) }
+    var geminiModelExpanded by remember { mutableStateOf(false) }
+    var geminiVoiceExpanded by remember { mutableStateOf(false) }
+
+    val geminiModels = listOf(
+        "gemini-3.8-live" to "Gemini 3.8 Live (Low Latency)",
+        "gemini-3.8-live-extended-thinking" to "Gemini 3.8 Live Extended Thinking (High Reasoning)"
+    )
+    val geminiVoices = listOf("Puck", "Aoede", "Charon", "Fenrir", "Kore")
+
+    // Groq configuration state (kept intact)
+    val providers = remember { GroqApiClient.getProviders() }
+    var selectedProviderId by remember { mutableStateOf(SecureKeyStore.getApiProvider(context)) }
+    val selectedProvider = remember(selectedProviderId) { GroqApiClient.getProvider(selectedProviderId) ?: providers.first() }
+    var groqApiKey by remember(selectedProviderId) {
+        mutableStateOf(selectedProvider.getApiKey(context) ?: "")
+    }
+    var primaryModel by remember(selectedProviderId) { mutableStateOf(SecureKeyStore.getProviderPrimaryModel(context, selectedProviderId)) }
+    var fallbackModel by remember(selectedProviderId) { mutableStateOf(SecureKeyStore.getProviderFallbackModel(context, selectedProviderId)) }
+    var showModelPicker by remember { mutableStateOf(false) }
+    var modelPickerTarget by remember { mutableStateOf("primary") }
+    var providerExpanded by remember { mutableStateOf(false) }
+
+    var wakeWordEnabled by remember { mutableStateOf(SecureKeyStore.isWakeWordEnabled(context)) }
+    var soundEffectsEnabled by remember { mutableStateOf(SecureKeyStore.isSoundEffectsEnabled(context)) }
+    var selectedFolder by remember { mutableStateOf<String?>(null) }
+
+    val handleSettingsBack: () -> Unit = {
+        when {
+            showModelPicker -> showModelPicker = false
+            geminiModelExpanded -> geminiModelExpanded = false
+            geminiVoiceExpanded -> geminiVoiceExpanded = false
+            providerExpanded -> providerExpanded = false
+            selectedFolder != null -> selectedFolder = null
+            else -> onBack()
+        }
+    }
+
+    BackHandler(
+        enabled = showModelPicker || geminiModelExpanded ||
+            geminiVoiceExpanded || providerExpanded || selectedFolder != null
+    ) {
+        handleSettingsBack()
+    }
+
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(500); refreshKey++ }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { TopAppBar(title = {}, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)) }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp)
+        ) {
+
+            if (selectedFolder == null) {
+                SectionHeader("SETTINGS FOLDERS", Icons.Default.Folder)
+                SettingsRow(Icons.Default.Shield, "System Authority",
+                    "Permissions, device access and phone control", StarkCyan) {
+                    selectedFolder = "authority"
+                }
+                SettingsRow(Icons.Default.ElectricBolt, "AI Engine & API",
+                    "Gemini, Groq, API keys and model settings", TWSecondary) {
+                    selectedFolder = "ai"
+                }
+                SettingsRow(Icons.Default.RecordVoiceOver, "Butler Controls",
+                    "Hey TW wake word and sound effects", TWAccent) {
+                    selectedFolder = "butler"
+                }
+                SettingsRow(Icons.Default.Settings, "Theme",
+                    "Dark or Light appearance", StarkGold) {
+                    selectedFolder = "theme"
+                }
+                SettingsRow(Icons.Default.RecordVoiceOver, "Customize TW",
+                    "Assistant voice and customization", StarkCyan) {
+                    selectedFolder = "customize"
+                }
+            }
+
+            if (selectedFolder != null) {
+                SettingsRow(Icons.Default.ArrowBack, "Back",
+                    "Return to previous screen", StarkCyan) {
+                    handleSettingsBack()
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+
+            if (selectedFolder == "authority") {
+            // ===== IRON MAN SYSTEM AUTHORITY =====
+            SectionHeader("Iron Man System Authority", Icons.Default.Shield)
+
+            // 1. Shizuku Shell Bridge (Root / ADB power)
+            PermissionRow(
+                icon = Icons.Default.Terminal,
+                title = "Shizuku Shell Authority",
+                subtitle = when {
+                    hasShizukuPermission -> "ADB Shell access granted (Full Phone Control)"
+                    isShizukuAvailable -> "Shizuku service running • Tap to authorize"
+                    else -> "Tap to open/start Shizuku for ADB authority"
+                },
+                isGranted = hasShizukuPermission
+            ) {
+                if (isShizukuAvailable && !hasShizukuPermission) {
+                    ShizukuBridge.requestPermission()
+                } else {
+                    val shizukuIntent = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                    if (shizukuIntent != null) {
+                        context.startActivity(shizukuIntent)
+                    } else {
+                        Toast.makeText(context, "Install & start Shizuku for full ADB phone authority", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+
+            // 2. Device Administrator
+            PermissionRow(
+                icon = Icons.Default.AdminPanelSettings,
+                title = "Device Administrator",
+                subtitle = if (isDeviceAdminActive) "Active (Instant lock & security power)" else "Tap to activate screen locking & admin policies",
+                isGranted = isDeviceAdminActive
+            ) {
+                if (!isDeviceAdminActive) {
+                    context.startActivity(TWDeviceAdminReceiver.createEnableAdminIntent(context))
+                } else {
+                    Toast.makeText(context, "Device Administrator is already active", Toast.LENGTH_SHORT).show()
+                }
+            }
+
+            // 3. Accessibility Service
+            PermissionRow(
+                icon = Icons.Default.Accessibility,
+                title = "Accessibility Service",
+                subtitle = "Read active screen UI tree & gestures",
+                isGranted = isAccessibilityEnabled
+            ) {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            }
+
+            // 4. Display Over Apps
+            PermissionRow(
+                icon = Icons.Default.Layers,
+                title = "Display Over Apps",
+                subtitle = "Floating Arc-Reactor HUD",
+                isGranted = hasOverlayPermission
+            ) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+                }
+            }
+
+            // 5. Microphone
+            PermissionRow(
+                icon = Icons.Default.Mic,
+                title = "Microphone",
+                subtitle = "Real-time 16kHz voice streaming",
+                isGranted = hasAudioPermission
+            ) {
+                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+
+            // 6. Notification Intelligence (OTP detection, Read & Reply)
+            PermissionRow(
+                icon = Icons.Default.NotificationsActive,
+                title = "Notification Intelligence",
+                subtitle = if (isNotificationAccessGranted) "Active (Inline replies, OTP interception & reading)" else "Tap to enable notification listener for messages & OTPs",
+                isGranted = isNotificationAccessGranted
+            ) {
+                context.startActivity(TWNotificationListenerService.createNotificationSettingsIntent())
+            }
+
+            // 7. Telecom Authority (Phone Calls, Contacts, SMS)
+            PermissionRow(
+                icon = Icons.Default.PhoneInTalk,
+                title = "Telecom Authority",
+                subtitle = if (hasTelecomPermissions) "Active (Phone calls, contact directory, SMS)" else "Tap to authorize phone calling, contacts & SMS",
+                isGranted = hasTelecomPermissions
+            ) {
+                telecomPermissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.CALL_PHONE,
+                        Manifest.permission.READ_CONTACTS,
+                        Manifest.permission.SEND_SMS
+                    )
+                )
+            }
+
+            // 8. Camera Optic Vision (Look at real world)
+            PermissionRow(
+                icon = Icons.Default.CameraAlt,
+                title = "Camera Optic Vision",
+                subtitle = if (hasCameraPermission) "Active (Real-world object & document perception)" else "Tap to authorize camera for 'TW look at this'",
+                isGranted = hasCameraPermission
+            ) {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+
+            if (agentEnabled) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(if (allReady) TWSuccess.copy(alpha = 0.1f) else TWError.copy(alpha = 0.1f))
+                        .padding(12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (allReady) "✅ All set! Tap floating bubble to speak." else "⚠️ Grant all permissions above.",
+                        fontSize = 13.sp, color = if (allReady) TWSuccess else TWError, textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
+
+            }
+            if (selectedFolder == "ai") {
+                SectionHeader("AI & API SETTINGS", Icons.Default.Tune)
+                Spacer(Modifier.height(8.dp))
+
+                ProviderApiCard(
+                    providerId = "gemini",
+                    title = "Gemini API",
+                    initialApiKey = geminiApiKey,
+                    apiUrl = "https://aistudio.google.com/apikey",
+                    onSave = { key ->
+                        geminiApiKey = key
+                        SecureKeyStore.saveGeminiApiKey(context, key)
+                    }
+                )
+
+                ProviderApiCard(
+                    providerId = "groq",
+                    title = "Groq API",
+                    initialApiKey = SecureKeyStore.getGroqApiKey(context) ?: "",
+                    apiUrl = "https://console.groq.com/keys",
+                    onSave = { key ->
+                        SecureKeyStore.saveGroqApiKey(context, key)
+                    }
+                )
+
+                ProviderApiCard(
+                    providerId = "openrouter",
+                    title = "OpenRouter API",
+                    initialApiKey = SecureKeyStore.getOpenRouterApiKey(context) ?: "",
+                    apiUrl = "https://openrouter.ai/keys",
+                    onSave = { key ->
+                        SecureKeyStore.saveOpenRouterApiKey(context, key)
+                    }
+                )
+
+                Spacer(Modifier.height(12.dp))
+                SectionHeader("Gemini Live Settings", Icons.Default.SettingsVoice)
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = DarkCard
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(
+                            "Live Model",
+                            fontSize = 12.sp,
+                            color = DarkOnSurfaceVariant,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        ExposedDropdownMenuBox(
+                            expanded = geminiModelExpanded,
+                            onExpandedChange = { geminiModelExpanded = it }
+                        ) {
+                            OutlinedTextField(
+                                value = geminiModels.find { it.first == geminiModel }?.second ?: geminiModel,
+                                onValueChange = {},
+                                readOnly = true,
+                                trailingIcon = {
+                                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = geminiModelExpanded)
+                                },
+                                modifier = Modifier.fillMaxWidth().menuAnchor(
+                                    MenuAnchorType.PrimaryNotEditable, true
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = TWPrimary,
+                                    unfocusedBorderColor = DarkSurfaceVariant
+                                )
+                            )
+                            ExposedDropdownMenu(
+                                expanded = geminiModelExpanded,
+                                onDismissRequest = { geminiModelExpanded = false }
+                            ) {
+                                geminiModels.forEach { (modelId, modelLabel) ->
+                                    DropdownMenuItem(
+                                        text = { Text(modelLabel) },
+                                        onClick = {
+                                            geminiModel = modelId
+                                            SecureKeyStore.setGeminiLiveModel(context, modelId)
+                                            geminiModelExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(12.dp))
+                SectionHeader("Chat Model Configuration", Icons.Default.Psychology)
+
+                SettingsRow(
+                    Icons.Default.AutoAwesome,
+                    "Primary Model",
+                    primaryModel.ifEmpty { selectedProvider.defaultModel },
+                    TWSecondary
+                ) {
+                    modelPickerTarget = "primary"
+                    showModelPicker = true
+                }
+
+                SettingsRow(
+                    Icons.Default.SwapHoriz,
+                    "Fallback Model",
+                    fallbackModel.ifEmpty { selectedProvider.defaultFallbackModel },
+                    TWAccent
+                ) {
+                    modelPickerTarget = "fallback"
+                    showModelPicker = true
+                }
+            }
+
+            if (selectedFolder == "butler") {
+            SectionHeader("Iron Man Butler Controls", Icons.Default.RecordVoiceOver)
+
+            SwitchRow(
+                icon = Icons.Default.Mic,
+                title = "Always-On 'Hey TW' Wake Word",
+                subtitle = "Summon TW hands-free by speaking 'Hey TW' anytime",
+                checked = wakeWordEnabled,
+                iconColor = TWAccent
+            ) { enabled ->
+                wakeWordEnabled = enabled
+                SecureKeyStore.setWakeWordEnabled(context, enabled)
+                Toast.makeText(context, if (enabled) "Wake word listener activated" else "Wake word deactivated", Toast.LENGTH_SHORT).show()
+            }
+
+            SwitchRow(
+                icon = Icons.Default.GraphicEq,
+                title = "Marvel Sci-Fi Sound Effects",
+                subtitle = "HUD bootup hum, repulsor action chirp & confirmation tones",
+                checked = soundEffectsEnabled,
+                iconColor = TWSecondary
+            ) { enabled ->
+                soundEffectsEnabled = enabled
+                SecureKeyStore.setSoundEffectsEnabled(context, enabled)
+                if (enabled) {
+                    SoundEffectsManager.playWakeSound()
+                }
+            }
+
+            }
+
+
+            if (selectedFolder == "theme") {
+                SectionHeader("Appearance", Icons.Default.Settings)
+                SwitchRow(
+                    icon = Icons.Default.Settings,
+                    title = "Dark Theme",
+                    subtitle = "Turn off to use Light Theme",
+                    checked = isDarkTheme,
+                    iconColor = StarkCyan
+                ) { onThemeChange(it) }
+            }
+
+            if (selectedFolder == "customize") {
+                SectionHeader("Customize TW", Icons.Default.RecordVoiceOver)
+                if (engineMode == SecureKeyStore.ENGINE_GEMINI_LIVE) {
+                // Gemini Live Voice Selector
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    shape = RoundedCornerShape(16.dp), color = DarkCard
+                ) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Assistant Voice", fontSize = 12.sp, color = DarkOnSurfaceVariant, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(6.dp))
+                        ExposedDropdownMenuBox(
+                            expanded = geminiVoiceExpanded,
+                            onExpandedChange = { geminiVoiceExpanded = it }
+                        ) {
+                            OutlinedTextField(
+                                value = geminiVoice,
+                                onValueChange = {},
+                                readOnly = true,
+                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = geminiVoiceExpanded) },
+                                modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable, true),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = TWPrimary,
+                                    unfocusedBorderColor = DarkSurfaceVariant
+                                )
+                            )
+                            ExposedDropdownMenu(
+                                expanded = geminiVoiceExpanded,
+                                onDismissRequest = { geminiVoiceExpanded = false }
+                            ) {
+                                geminiVoices.forEach { voice ->
+                                    DropdownMenuItem(
+                                        text = { Text(voice) },
+                                        onClick = {
+                                            geminiVoice = voice
+                                            SecureKeyStore.setGeminiVoice(context, voice)
+                                            geminiVoiceExpanded = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                }
+            }
+
+            Spacer(Modifier.height(40.dp))
+            Text("TW • Created by TW Noor Kamal • with Gemini Live API", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, fontSize = 12.sp, color = DarkOnSurfaceVariant.copy(alpha = 0.5f))
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    // ===== MODEL PICKER DIALOG =====
+    if (showModelPicker) {
+        ModelPickerDialog(
+            context = context, providerId = selectedProviderId, target = modelPickerTarget,
+            onSelect = { modelId ->
+                if (modelPickerTarget == "primary") {
+                    primaryModel = modelId; SecureKeyStore.setProviderPrimaryModel(context, selectedProviderId, modelId)
+                } else {
+                    fallbackModel = modelId; SecureKeyStore.setProviderFallbackModel(context, selectedProviderId, modelId)
+                }
+                showModelPicker = false
+            },
+            onDismiss = { showModelPicker = false }
+        )
+    }
+}
+
+// =============================================================================
+// === Reusable Components ===
+// =============================================================================
+
+@Composable
+private fun ProviderApiCard(
+    providerId: String,
+    title: String,
+    initialApiKey: String,
+    apiUrl: String,
+    onSave: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var apiKey by remember(providerId) { mutableStateOf(initialApiKey) }
+    var connected by remember(providerId, apiKey) { mutableStateOf(false) }
+    var testing by remember(providerId) { mutableStateOf(false) }
+
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = DarkCard,
+        border = BorderStroke(1.dp, DarkCardBorder)
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(
+                title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = DarkOnSurface
+            )
+            Spacer(Modifier.height(8.dp))
+
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = {
+                    apiKey = it
+                    onSave(it)
+                },
+                placeholder = { Text("Enter API key...") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = TWPrimary,
+                    unfocusedBorderColor = DarkSurfaceVariant
+                )
+            )
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        try {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(apiUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        } catch (_: Exception) {
+                            Toast.makeText(context, "Could not open API page", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                ) {
+                    Text("Get API")
+                }
+
+                if (connected) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = TWSuccess
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Connected", color = TWSuccess, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        modifier = Modifier.weight(1f),
+                        enabled = !testing && apiKey.isNotBlank(),
+                        onClick = {
+                            onSave(apiKey.trim())
+                            scope.launch {
+                                testing = true
+                                connected = false
+                                val models = try {
+                                    GroqApiClient.fetchAvailableModels(context, providerId)
+                                } catch (_: Exception) {
+                                    emptyList()
+                                }
+                                connected = models.isNotEmpty()
+                                testing = false
+                                Toast.makeText(
+                                    context,
+                                    if (connected) "$title connected successfully"
+                                    else "$title connection failed. Check the API key.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    ) {
+                        if (testing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Text("API Connect Test")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(text: String, icon: ImageVector) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp, top = 8.dp)) {
+        Icon(icon, null, tint = StarkCyan, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(text.uppercase(), fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 2.sp, color = StarkCyan)
+    }
+}
+
+@Composable
+private fun SettingsRow(icon: ImageVector, title: String, subtitle: String, iconColor: Color, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = DarkCard,
+        border = BorderStroke(1.dp, DarkCardBorder)
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(iconColor.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = iconColor, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = DarkOnSurface)
+                Text(subtitle, fontSize = 12.sp, color = DarkOnSurfaceVariant, maxLines = 1)
+            }
+            Icon(Icons.Default.ChevronRight, null, tint = DarkOnSurfaceVariant.copy(alpha = 0.5f), modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun PermissionRow(icon: ImageVector, title: String, subtitle: String, isGranted: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = DarkCard,
+        border = BorderStroke(1.dp, if (isGranted) StarkGreen.copy(alpha = 0.35f) else DarkCardBorder)
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                    .background(if (isGranted) StarkGreen.copy(alpha = 0.15f) else StarkGold.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) { Icon(icon, null, tint = if (isGranted) StarkGreen else StarkGold, modifier = Modifier.size(20.dp)) }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = DarkOnSurface)
+                Text(subtitle, fontSize = 12.sp, color = DarkOnSurfaceVariant)
+            }
+            if (isGranted) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(StarkGreen.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Check, null, tint = StarkGreen, modifier = Modifier.size(16.dp))
+                }
+            } else {
+                Box(Modifier.clip(RoundedCornerShape(8.dp)).background(StarkCyan).padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    Text("Grant", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    iconColor: Color = StarkCyan,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        color = DarkCard,
+        border = BorderStroke(1.dp, DarkCardBorder)
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
+                    .background(iconColor.copy(alpha = 0.15f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = iconColor, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = DarkOnSurface)
+                Text(subtitle, fontSize = 12.sp, color = DarkOnSurfaceVariant)
+            }
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = StarkCyan,
+                    uncheckedTrackColor = DarkSurfaceVariant
+                )
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelPickerDialog(context: Context, providerId: String, target: String, onSelect: (String) -> Unit, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var models by remember { mutableStateOf<List<ModelInfo>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(true) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showFreeOnly by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        scope.launch { isLoading = true; models = GroqApiClient.fetchAvailableModels(context, providerId); isLoading = false }
+    }
+
+    val filteredModels = models.filter { model ->
+        (searchQuery.isEmpty() || model.id.contains(searchQuery, ignoreCase = true) || model.name.contains(searchQuery, ignoreCase = true)) &&
+        (!showFreeOnly || model.isFree)
+    }
+
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text(if (target == "primary") "Primary Model" else "Fallback Model") },
+        text = {
+            Column(Modifier.fillMaxWidth().heightIn(max = 450.dp)) {
+                OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it }, placeholder = { Text("Search models...") },
+                    singleLine = true, leadingIcon = { Icon(Icons.Default.Search, null) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp))
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = showFreeOnly, onCheckedChange = { showFreeOnly = it })
+                    Text("Free only", fontSize = 14.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text("${filteredModels.size} models", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Spacer(Modifier.height(8.dp))
+                if (isLoading) {
+                    Box(Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                } else if (filteredModels.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().height(100.dp), contentAlignment = Alignment.Center) {
+                        Text("No models found\nCheck API key", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                } else {
+                    LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+                        items(filteredModels) { model ->
+                            Surface(onClick = { onSelect(model.id) }, shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+                                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(model.name.take(40), fontWeight = FontWeight.Medium, fontSize = 13.sp, maxLines = 1)
+                                        Text(model.id, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    }
+                                    if (model.isFree) {
+                                        Surface(shape = RoundedCornerShape(6.dp), color = TWSuccess.copy(alpha = 0.15f)) {
+                                            Text("FREE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = TWSuccess, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = {}
+    )
+}
+
+// =============================================================================
+// === Helpers ===
+// =============================================================================
+
+private fun checkAccessibilityEnabled(context: Context): Boolean = m8.tw.noorkamal.tw.system.TWServiceLauncher.isAccessibilityEnabled(context)
+
+private fun startBubbleService(context: Context) = m8.tw.noorkamal.tw.system.TWServiceLauncher.startBubbleService(context)
+
+private fun stopBubbleService(context: Context) = m8.tw.noorkamal.tw.system.TWServiceLauncher.stopBubbleService(context)
