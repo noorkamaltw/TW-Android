@@ -393,45 +393,124 @@ object GroqApiClient {
         provider: LlmProvider, apiKey: String,
         messages: List<Map<String, String>>, model: String
     ): String? = withContext(Dispatchers.IO) {
-        val messagesArray = JSONArray()
-        messages.forEach { msg ->
-            messagesArray.put(JSONObject().apply {
-                put("role", msg["role"]); put("content", msg["content"])
-            })
+        val workingMessages = messages.map { it.toMap() }.toMutableList()
+        val professionalInstruction = """
+You are TW, a professional AI assistant. Write complete, clear, well-organized answers.
+
+Use the user's language naturally. Explain information line by line with readable paragraph spacing.
+Use meaningful headings when an answer has multiple sections.
+Use numbered steps for procedures and bullet lists for related points.
+Use Markdown tables only when comparing structured information; keep every row and column valid.
+Use **bold** sparingly for important terms and warnings.
+Put commands and source code in fenced code blocks.
+For simple questions, answer directly without unnecessary headings or filler.
+For detailed questions, include the necessary explanation, practical steps, relevant cautions, and a concise conclusion.
+Avoid decorative symbols, excessive emojis, repeated points, and raw table separators.
+Do not claim that an action was completed unless it was actually completed.
+Preserve relevant conversation context. Do not invent facts or omit important steps.
+""".trimIndent()
+
+        val systemIndex = workingMessages.indexOfFirst { it["role"] == "system" }
+        if (systemIndex >= 0) {
+            val existing = workingMessages[systemIndex]["content"].orEmpty()
+            workingMessages[systemIndex] = workingMessages[systemIndex].toMutableMap().apply {
+                put("content", existing + "\n\n" + professionalInstruction)
+            }
+        } else {
+            workingMessages.add(
+                0,
+                mapOf("role" to "system", "content" to professionalInstruction)
+            )
         }
 
-        val payload = JSONObject().apply {
-            put("model", model)
-            put("messages", messagesArray)
-            put("temperature", 0.7)
-            put("max_tokens", 300)
+        val fullAnswer = StringBuilder()
+        var continuationCount = 0
+        var wasTruncated = false
+
+        while (true) {
+            val messagesArray = JSONArray()
+            workingMessages.forEach { msg ->
+                messagesArray.put(JSONObject().apply {
+                    put("role", msg["role"])
+                    put("content", msg["content"])
+                })
+            }
+
+            val payload = JSONObject().apply {
+                put("model", model)
+                put("messages", messagesArray)
+                put("temperature", 0.7)
+            }
+
+            val requestBuilder = Request.Builder()
+                .url("${provider.baseUrl}/chat/completions")
+                .addHeader("Authorization", "Bearer $apiKey")
+                .addHeader("Content-Type", "application/json")
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+
+            provider.extraHeaders().forEach { (key, value) ->
+                requestBuilder.addHeader(key, value)
+            }
+
+            val response = client.newCall(requestBuilder.build()).execute()
+
+            if (!response.isSuccessful) {
+                val errorBody = response.body?.string().orEmpty()
+                Log.e(TAG, "${provider.displayName} HTTP ${response.code}: ${errorBody.take(1200)}")
+                response.close()
+                return@withContext fullAnswer.toString().takeIf { it.isNotBlank() }
+            }
+
+            val body = response.body?.string()
+            response.close()
+
+            if (body.isNullOrBlank()) {
+                return@withContext fullAnswer.toString().takeIf { it.isNotBlank() }
+            }
+
+            val choice = try {
+                JSONObject(body).optJSONArray("choices")?.optJSONObject(0)
+            } catch (e: Exception) {
+                Log.e(TAG, "Invalid ${provider.displayName} response", e)
+                null
+            } ?: return@withContext fullAnswer.toString().takeIf { it.isNotBlank() }
+
+            val content = choice.optJSONObject("message")
+                ?.optString("content")
+                ?.takeIf { it.isNotBlank() }
+                ?: return@withContext fullAnswer.toString().takeIf { it.isNotBlank() }
+
+            fullAnswer.append(content)
+
+            val finishReason = choice.optString("finish_reason")
+            if (finishReason != "length" && finishReason != "max_tokens") {
+                break
+            }
+
+            if (continuationCount >= 5) {
+                wasTruncated = true
+                Log.w(TAG, "Chat response reached 5 continuation attempts.")
+                break
+            }
+
+            continuationCount++
+            workingMessages.add(mapOf("role" to "assistant", "content" to content))
+            workingMessages.add(
+                mapOf(
+                    "role" to "user",
+                    "content" to "Continue your previous answer from exactly where it stopped. Do not repeat earlier content. Complete the remaining answer."
+                )
+            )
+
+            Log.d(TAG, "Chat continuation $continuationCount/5 via ${provider.displayName}")
         }
 
-        val requestBuilder = Request.Builder()
-            .url("${provider.baseUrl}/chat/completions")
-            .addHeader("Authorization", "Bearer $apiKey")
-            .addHeader("Content-Type", "application/json")
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-
-        provider.extraHeaders().forEach { (key, value) ->
-            requestBuilder.addHeader(key, value)
+        if (wasTruncated) {
+            fullAnswer.append("\n\nThe answer may be incomplete because the provider's response limit was reached.")
         }
 
-        val response = client.newCall(requestBuilder.build()).execute()
-        if (!response.isSuccessful) {
-            val errorBody = response.body?.string().orEmpty()
-            Log.e(TAG, "${provider.displayName} HTTP ${response.code}: ${errorBody.take(1200)}")
-            return@withContext null
-        }
-
-        val body = response.body?.string() ?: return@withContext null
-        JSONObject(body).optJSONArray("choices")?.let { choices ->
-            if (choices.length() > 0) {
-                choices.getJSONObject(0).optJSONObject("message")?.optString("content")
-            } else null
-        }
+        fullAnswer.toString().takeIf { it.isNotBlank() }
     }
-
     // =========================================================================
     // === Agent Chat — with rate limiting, retry, fallback ===
     // =========================================================================

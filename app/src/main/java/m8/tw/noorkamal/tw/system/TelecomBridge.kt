@@ -131,7 +131,7 @@ object TelecomBridge {
         if (ShizukuBridge.hasShizukuPermission()) {
             val res = ShizukuBridge.executeShell("am start -a android.intent.action.CALL -d tel:$phoneNumber")
             if (res.isSuccess) {
-                return "Placing call to $phoneNumber, Sir."
+                return "Calling $target now, Sir."
             }
         }
 
@@ -142,13 +142,13 @@ object TelecomBridge {
             }
             if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) {
                 context.startActivity(callIntent)
-                "Calling $phoneNumber now, Sir."
+                "Calling $target now, Sir."
             } else {
                 val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phoneNumber")).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 context.startActivity(dialIntent)
-                "Dialer opened for $phoneNumber. Permission is required for direct dialing, Sir."
+                "Dialer opened for $target. CALL_PHONE permission is required for direct calling, Sir."
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to initiate call to $phoneNumber", e)
@@ -202,4 +202,147 @@ object TelecomBridge {
             "Could not send SMS: ${e.message}"
         }
     }
+
+    /**
+     * Best-effort third-party voice call using the app's visible UI.
+     * Does not send messages or silently claim a call was connected.
+     */
+    suspend fun makeMessagingAppCall(
+        context: Context,
+        app: String,
+        target: String
+    ): String {
+        val cleaned = target.replace("[^+0-9]".toRegex(), "")
+        val contact = if (cleaned.length >= 3) {
+            ContactRecord(target, cleaned)
+        } else {
+            val matches = searchContacts(context, target)
+            if (matches.isEmpty()) return "Contact '$target' was not found."
+            if (matches.size > 1) {
+                return "Multiple contacts match '$target': ${describeContactChoices(matches)}. Specify the exact contact."
+            }
+            matches.single()
+        }
+
+        val packageName: String
+        val launchIntent: Intent
+
+        return try {
+            if (app.equals("whatsapp", true)) {
+                packageName = "com.whatsapp"
+                if (context.packageManager.getLaunchIntentForPackage(packageName) == null) {
+                    return "WhatsApp is not installed."
+                }
+                launchIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse("https://wa.me/${contact.phoneNumber.replace("[^0-9]".toRegex(), "")}")
+                ).setPackage(packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            } else {
+                val pm = context.packageManager
+                val imoApp = pm.getInstalledApplications(0).firstOrNull {
+                    pm.getApplicationLabel(it).toString().contains("imo", true)
+                } ?: return "IMO app was not found."
+                packageName = imoApp.packageName
+                launchIntent = pm.getLaunchIntentForPackage(packageName)
+                    ?: return "Could not open IMO."
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+
+            context.startActivity(launchIntent)
+            kotlinx.coroutines.delay(1800)
+
+            val service = m8.tw.noorkamal.tw.service.AutoAgentService.instance
+                ?: return "$app opened, but Accessibility Service is unavailable."
+
+            fun collect(
+                node: android.view.accessibility.AccessibilityNodeInfo?,
+                out: MutableList<android.view.accessibility.AccessibilityNodeInfo>,
+                depth: Int = 0
+            ) {
+                if (node == null || depth > 18 || out.size > 250) return
+                out.add(node)
+                for (i in 0 until node.childCount) {
+                    collect(node.getChild(i), out, depth + 1)
+                }
+            }
+
+            fun visibleNodes(): List<android.view.accessibility.AccessibilityNodeInfo> {
+                val result = mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+                collect(service.getRootNode(), result)
+                return result
+            }
+
+            fun label(n: android.view.accessibility.AccessibilityNodeInfo): String =
+                listOf(n.text, n.contentDescription)
+                    .filterNotNull().joinToString(" ").lowercase()
+
+            if (app.equals("imo", true)) {
+                val search = visibleNodes().firstOrNull {
+                    it.isEditable || label(it).contains("search")
+                }
+                if (search != null) {
+                    if (search.isEditable) {
+                        val args = android.os.Bundle().apply {
+                            putCharSequence(
+                                android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                                contact.name
+                            )
+                        }
+                        search.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+                    } else {
+                        service.clickNode(search)
+                    }
+                    kotlinx.coroutines.delay(900)
+                }
+
+                val person = visibleNodes().firstOrNull {
+                    label(it).contains(contact.name.lowercase()) && it.isClickable
+                }
+                if (person == null) {
+                    return "IMO opened, but contact '${contact.name}' was not identifiable on screen."
+                }
+                service.clickNode(person)
+                kotlinx.coroutines.delay(1200)
+            }
+
+            // Only click an explicitly labelled, directly clickable voice-call control.
+            // Never climb to a clickable parent: that can activate WhatsApp's overflow menu.
+            val nodesNow = visibleNodes()
+            nodesNow.forEach { node ->
+                val nodeLabel = label(node).trim()
+                if (nodeLabel.isNotBlank()) {
+                    val bounds = android.graphics.Rect()
+                    node.getBoundsInScreen(bounds)
+                    Log.d(
+                        TAG,
+                        "CALL_UI_NODE app=$app label=$nodeLabel clickable=${node.isClickable} class=${node.className} bounds=$bounds"
+                    )
+                }
+            }
+
+            val callButton = nodesNow.firstOrNull { node ->
+                val text = label(node).trim().lowercase(java.util.Locale.ROOT)
+                val isExactVoiceCall = text == "voice call" ||
+                    text == "audio call" || text == "start voice call"
+                isExactVoiceCall && node.isClickable
+            }
+
+            if (callButton == null) {
+                return "$app opened for ${contact.name}, but no exact voice-call button was found. No option was clicked and no call was started."
+            }
+
+            val clicked = callButton.performAction(
+                android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK
+            )
+            if (clicked) {
+                "Voice-call button selected in $app for ${contact.name}. Check the app to confirm the call started."
+            } else {
+                "The exact voice-call button was found, but Android did not activate it for ${contact.name}."
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "$app call launch failed", e)
+            "Could not start $app call: ${e.message}"
+        }
+    }
+
 }

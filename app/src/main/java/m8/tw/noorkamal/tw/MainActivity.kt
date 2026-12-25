@@ -1,5 +1,7 @@
 package m8.tw.noorkamal.tw
 
+import m8.tw.noorkamal.tw.task.TaskScheduler
+
 import m8.tw.noorkamal.tw.ui.ChatPage
 
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +54,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        TaskScheduler.reschedulePending(this)
 
         // Initialize Shizuku ADB & Root Shell Bridge
         ShizukuBridge.init()
@@ -113,7 +116,9 @@ fun StarkMainScreen(
                     0 -> StarkDashboardScreen(
                         onNavigateToProtocols = { currentTab = 1 },
                         onNavigateToSettings = { currentTab = 1 },
-                        onNavigateToChat = { currentTab = 2 }
+                        onNavigateToChat = { currentTab = 2 },
+                        isDarkTheme = isDarkTheme,
+                        onThemeChange = onThemeChange
                     )
                     1 -> AgentSettingsScreen(
                         onBack = { currentTab = 0 },

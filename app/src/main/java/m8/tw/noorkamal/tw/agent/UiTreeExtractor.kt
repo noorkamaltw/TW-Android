@@ -14,8 +14,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 object UiTreeExtractor {
 
     private const val TAG = "UiTreeExtractor"
-    private const val MAX_DEPTH = 15
-    private const val MAX_NODES = 150  // Increased for complex screens
+    private const val MAX_DEPTH = 22
+    private const val MAX_NODES = 350  // Larger trees for complex screens
 
     // Types to skip even if they have content (purely decorative)
     private val SKIP_TYPES = setOf(
@@ -184,17 +184,41 @@ object UiTreeExtractor {
      * Used as fallback when node_id doesn't match.
      */
     fun findNodeByText(nodes: List<UiNode>, text: String): UiNode? {
-        // Exact match first
-        val exact = nodes.find {
-            it.text.equals(text, ignoreCase = true) ||
-            it.contentDescription.equals(text, ignoreCase = true)
-        }
-        if (exact != null) return exact
+        val query = text.trim()
+        if (query.isBlank()) return null
 
-        // Partial match
-        return nodes.find {
-            it.text.contains(text, ignoreCase = true) ||
-            it.contentDescription.contains(text, ignoreCase = true)
+        val exact = nodes.filter {
+            it.text.equals(query, true) ||
+            it.contentDescription.equals(query, true)
         }
+
+        if (exact.isNotEmpty()) {
+            return exact.maxByOrNull {
+                (if (it.clickable) 8 else 0) +
+                (if (it.nodeInfo.isEnabled) 4 else 0) +
+                (if (it.editable) 2 else 0) +
+                (if (it.bounds.width() > 0 && it.bounds.height() > 0) 1 else 0)
+            }
+        }
+
+        val partial = nodes.filter {
+            it.text.contains(query, true) ||
+            it.contentDescription.contains(query, true)
+        }
+
+        if (partial.isEmpty()) return null
+
+        val best = partial.maxByOrNull {
+            (if (it.clickable) 8 else 0) +
+            (if (it.nodeInfo.isEnabled) 4 else 0) +
+            (if (it.bounds.width() > 0 && it.bounds.height() > 0) 1 else 0)
+        } ?: return null
+
+        val equallyGood = partial.count {
+            it.clickable == best.clickable &&
+            it.nodeInfo.isEnabled == best.nodeInfo.isEnabled
+        }
+
+        return if (equallyGood == 1) best else null
     }
 }

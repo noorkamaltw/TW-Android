@@ -274,7 +274,10 @@ class FloatingBubbleService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_STOP -> { stopSelf(); return START_NOT_STICKY }
+            ACTION_STOP -> {
+                stopAgentAndService()
+                return START_NOT_STICKY
+            }
             ACTION_START -> {
                 val mode = SecureKeyStore.getEngineMode(applicationContext)
                 if (mode == SecureKeyStore.ENGINE_GEMINI_LIVE) {
@@ -301,22 +304,54 @@ class FloatingBubbleService : Service() {
         return START_STICKY
     }
 
+    private fun stopAgentAndService() {
+        // Stop every active task and audio capture before cancelling the service scope.
+        try { wakeWordDetector?.stop() } catch (_: Exception) {}
+        wakeWordDetector = null
+
+        try { stopRecording() } catch (_: Exception) {}
+        try { agentEngine?.cancelTask() } catch (_: Exception) {}
+        try { geminiLiveEngine?.stopSession() } catch (_: Exception) {}
+
+        try { SoundEffectsManager.release() } catch (_: Exception) {}
+        try { stopThinkingAnimation() } catch (_: Exception) {}
+        try { releaseWakeLock() } catch (_: Exception) {}
+
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) {}
+
+        stopSelf()
+    }
+
     override fun onDestroy() {
         isRunning = false
         if (serviceInstance === this) serviceInstance = null
-        wakeWordDetector?.stop()
+
+        try { wakeWordDetector?.stop() } catch (_: Exception) {}
         wakeWordDetector = null
-        SoundEffectsManager.release()
-        scope.cancel()
-        geminiLiveEngine?.stopSession()
+        try { stopRecording() } catch (_: Exception) {}
+        try { agentEngine?.cancelTask() } catch (_: Exception) {}
+        try { geminiLiveEngine?.stopSession() } catch (_: Exception) {}
         geminiLiveEngine = null
-        m8.tw.noorkamal.tw.system.LocalWebServer.stop()
-        stopRecording()
-        stopThinkingAnimation()
-        releaseWakeLock()
+
+        try { SoundEffectsManager.release() } catch (_: Exception) {}
+        try { m8.tw.noorkamal.tw.system.LocalWebServer.stop() } catch (_: Exception) {}
+        try { stopThinkingAnimation() } catch (_: Exception) {}
+        try { releaseWakeLock() } catch (_: Exception) {}
+
+        scope.cancel()
+
         bubbleView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         subtitleView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
-        bubbleView = null; subtitleView = null
+        bubbleView = null
+        subtitleView = null
+        arcReactorView = null
         super.onDestroy()
     }
 
@@ -427,14 +462,7 @@ class FloatingBubbleService : Service() {
                 MotionEvent.ACTION_UP -> {
                     longPressHandler.removeCallbacks(longPressRunnable)
                     if (!isMoved) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastTapTime < 350 && lastCommand != null) {
-                            // Double-tap: repeat last command
-                            onDoubleTap()
-                        } else {
-                            onBubbleTapped()
-                        }
-                        lastTapTime = now
+                        showBubbleActionMenu()
                     }
                     true
                 }
@@ -489,6 +517,85 @@ class FloatingBubbleService : Service() {
     // =========================================================================
     // === Long-Press Stark HUD Quick Controls Menu ===
     // =========================================================================
+
+    private fun showBubbleActionMenu() {
+        if (bubbleView == null) return
+
+        val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+
+        val menu = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dpToPx(16), dpToPx(12), dpToPx(16), dpToPx(12))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                setColor(0xF5040811.toInt())
+                cornerRadius = dpToPx(16).toFloat()
+                setStroke(dpToPx(1), 0xFF00F0FF.toInt())
+            }
+            elevation = dpToPx(20).toFloat()
+        }
+
+        val title = TextView(this).apply {
+            text = "TW AGENT"
+            textSize = 12f
+            setTextColor(0xFF00F0FF.toInt())
+            typeface = Typeface.create("monospace", Typeface.BOLD)
+            setPadding(dpToPx(12), dpToPx(5), dpToPx(12), dpToPx(10))
+        }
+        menu.addView(title)
+
+        fun dismissMenu() {
+            try { windowManager.removeView(menu) } catch (_: Exception) {}
+        }
+
+        fun addOption(label: String, color: Int, action: () -> Unit) {
+            val item = TextView(this).apply {
+                text = label
+                textSize = 15f
+                setTextColor(color)
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setPadding(dpToPx(12), dpToPx(13), dpToPx(12), dpToPx(13))
+                isClickable = true
+                setOnClickListener {
+                    dismissMenu()
+                    vibrateShort()
+                    action()
+                }
+            }
+            menu.addView(item)
+        }
+
+        addOption("⏻  Stop TW Agent", 0xFFFF6B6B.toInt()) {
+            stopAgentAndService()
+        }
+
+        addOption("◉  Hide Bubble", 0xFFE2E8F0.toInt()) {
+            // Hide only the overlay. Agent, wake-word listener and microphone remain active.
+            removeBubbleOverlay()
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            overlayType,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+        }
+
+        try {
+            windowManager.addView(menu, params)
+            scope.launch {
+                delay(6000)
+                dismissMenu()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not show Bubble action menu: ${e.message}")
+        }
+    }
 
     private fun showBubbleMenu() {
         val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)

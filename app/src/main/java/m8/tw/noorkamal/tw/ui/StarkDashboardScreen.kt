@@ -1,5 +1,7 @@
 package m8.tw.noorkamal.tw.ui
 
+import m8.tw.noorkamal.tw.AgentSettingsScreen
+import androidx.compose.ui.window.Dialog
 import android.app.Activity
 import android.media.projection.MediaProjectionManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -66,7 +68,9 @@ import java.util.*
 fun StarkDashboardScreen(
     onNavigateToProtocols: () -> Unit,
     onNavigateToSettings: () -> Unit,
-    onNavigateToChat: () -> Unit
+    onNavigateToChat: () -> Unit,
+    isDarkTheme: Boolean,
+    onThemeChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     var isCameraActive by remember { mutableStateOf(false) }
@@ -263,14 +267,14 @@ fun StarkDashboardScreen(
             }
 
             IconButton(
-                onClick = onNavigateToSettings,
+                onClick = { Toast.makeText(context, "Profile feature is separate and will be added here", Toast.LENGTH_SHORT).show() },
                 modifier = Modifier.size(44.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.Tune,
-                    contentDescription = "Settings",
+                    imageVector = Icons.Default.AccountCircle,
+                    contentDescription = "Profile",
                     tint = StarkGold,
-                    modifier = Modifier.size(25.dp)
+                    modifier = Modifier.size(27.dp)
                 )
             }
         }
@@ -436,7 +440,115 @@ Spacer(Modifier.height(20.dp))
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
+
+        var showSettingsStrip by remember { mutableStateOf(false) }
+        var selectedDashboardSetting by remember { mutableStateOf<String?>(null) }
+
+        AnimatedVisibility(
+            visible = showSettingsStrip,
+            enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(tween(220)),
+            exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(tween(160))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color.Transparent, StarkCyan, StarkGold, StarkCyan, Color.Transparent)
+                            )
+                        )
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val categories = listOf(
+                        Triple("authority", "Authority", Icons.Default.Shield),
+                        Triple("ai", "AI Engine & API", Icons.Default.Bolt),
+                        Triple("butler", "Butler", Icons.Default.RecordVoiceOver),
+                        Triple("theme", "Theme", Icons.Default.Palette),
+                        Triple("customize", "Customize TW", Icons.Default.Tune)
+                    )
+
+                    categories.forEach { (key, label, symbol) ->
+                        Surface(
+                            onClick = { selectedDashboardSetting = key },
+                            shape = RoundedCornerShape(12.dp),
+                            color = DarkCard,
+                            border = BorderStroke(1.dp, StarkCyan.copy(alpha = 0.45f))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Icon(
+                                    symbol,
+                                    contentDescription = label,
+                                    tint = StarkCyan,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    label,
+                                    color = DarkOnSurface,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            IconButton(
+                onClick = { showSettingsStrip = !showSettingsStrip }
+            ) {
+                Icon(
+                    Icons.Default.Tune,
+                    contentDescription = "Settings",
+                    tint = StarkGold,
+                    modifier = Modifier.size(25.dp)
+                )
+            }
+        }
+
+        selectedDashboardSetting?.let { folder ->
+            Dialog(onDismissRequest = { selectedDashboardSetting = null }) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 650.dp),
+                    shape = RoundedCornerShape(22.dp),
+                    color = DarkBackground,
+                    border = BorderStroke(1.dp, StarkCyan.copy(alpha = 0.65f))
+                ) {
+                    AgentSettingsScreen(
+                        onBack = { selectedDashboardSetting = null },
+                        isDarkTheme = isDarkTheme,
+                        onThemeChange = onThemeChange,
+                        initialFolder = folder
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(4.dp))
 
         // Bottom navigation: HOME | CHAT | MIC | CAMERA | LIVE
         Surface(

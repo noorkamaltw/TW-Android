@@ -216,7 +216,7 @@ object ActionExecutor {
                 "✅ Drag kiya ($startX, $startY) se ($endX, $endY) tak"
             }
             "wait" -> "⏳ Screen load ho raha hai..."
-            "done" -> "✅ Kaam ho gaya!"
+            "done" -> "⚠️ AI task complete boleche, kintu independent verification hoyni."
             else -> "❓ Unknown action: ${action.action}"
         }
     }
@@ -244,27 +244,30 @@ object ActionExecutor {
         service: AutoAgentService,
         allowSensitiveAction: Boolean = false
     ): String {
-        val nodeId = action.nodeId ?: return "❌ Click ke liye node_id chahiye"
+        // Fresh live tree: purana LLM snapshot stale ho sakta hai.
+        val liveNodes = UiTreeExtractor.extractTree(service.getRootNode())
+        val searchNodes = liveNodes.ifEmpty { nodes }
 
-        // Strategy 1: Find node by ID
-        var uiNode = UiTreeExtractor.findNodeById(nodes, nodeId)
-
-        // Strategy 2: If not found by ID, try text match
-        if (uiNode == null && action.text != null) {
-            uiNode = UiTreeExtractor.findNodeByText(nodes, action.text)
-            if (uiNode != null) {
-                Log.d(TAG, "Node $nodeId nahi mila, text se mila: '${action.text}' → id=${uiNode.id}")
-            }
+        // Target label node_id se pehle; free-form reason ko target mat samjho.
+        var uiNode = action.text?.let {
+            UiTreeExtractor.findNodeByText(searchNodes, it)
         }
 
-        // Strategy 3: If still not found, try reason text for clues
-        if (uiNode == null && action.reason != null) {
-            uiNode = UiTreeExtractor.findNodeByText(nodes, action.reason)
+        if (uiNode == null && action.nodeId != null) {
+            uiNode = UiTreeExtractor.findNodeById(searchNodes, action.nodeId)
         }
 
         if (uiNode == null) {
-            Log.w(TAG, "Node $nodeId nahi mila, koi text match bhi nahi")
-            return "❌ Element nahi mila (node $nodeId) — screen badal gaya"
+            val requested = action.text ?: action.nodeId?.toString() ?: "unknown"
+            return "❌ '$requested' control live screen-e paoa jayni. Click kora hoyni."
+        }
+
+        if (!uiNode.nodeInfo.isEnabled) {
+            return "❌ Target disabled. Click kora hoyni."
+        }
+
+        if (uiNode.bounds.width() <= 0 || uiNode.bounds.height() <= 0) {
+            return "❌ Target-er valid screen bounds nei. Blind tap kora hoyni."
         }
 
         val label = uiNode.text.ifEmpty { uiNode.contentDescription }.ifEmpty { "element" }

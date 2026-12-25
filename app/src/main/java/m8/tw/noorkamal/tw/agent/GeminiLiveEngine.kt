@@ -102,7 +102,7 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
 
     private fun isDangerousAction(name: String, args: JSONObject): Boolean {
         return when (name) {
-            "make_phone_call", "send_sms", "reply_notification",
+            "send_sms", "reply_notification",
             "send_message", "send_whatsapp_message", "make_call" -> true
             "clear_app_data" -> true
             "device_power_control" -> {
@@ -902,6 +902,16 @@ AUTONOMOUS OPERATING DIRECTIVES:
                 val target = args.optString("contact_or_number")
                 TelecomBridge.makePhoneCall(context, target)
             }
+            "make_whatsapp_call" -> {
+                TelecomBridge.makeMessagingAppCall(
+                    context, "whatsapp", args.optString("contact_or_number")
+                )
+            }
+            "make_imo_call" -> {
+                TelecomBridge.makeMessagingAppCall(
+                    context, "imo", args.optString("contact_or_number")
+                )
+            }
             "search_contacts" -> {
                 val query = args.optString("query")
                 val matches = TelecomBridge.searchContacts(context, query)
@@ -1159,6 +1169,8 @@ AUTONOMOUS OPERATING DIRECTIVES:
             "reply_notification" -> "${args.optString("target")} ko reply bhej raha hoon, Sir"
             "read_latest_otp" -> "Latest OTP check kar raha hoon, Sir"
             "make_phone_call" -> "${args.optString("contact_or_number")} ko call mila raha hoon, Sir"
+            "make_whatsapp_call" -> "WhatsApp par ${args.optString("contact_or_number")} ko voice call kar raha hoon, Sir"
+            "make_imo_call" -> "IMO par ${args.optString("contact_or_number")} ko voice call kar raha hoon, Sir"
             "search_contacts" -> "Contacts search kar raha hoon, Sir"
             "send_sms" -> "${args.optString("contact_or_number")} ko SMS bhej raha hoon, Sir"
             "toggle_flashlight" -> "Torch ${if (args.optBoolean("enable", true)) "on" else "off"} kar raha hoon, Sir"

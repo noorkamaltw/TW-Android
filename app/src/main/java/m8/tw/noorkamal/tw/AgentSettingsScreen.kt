@@ -63,7 +63,8 @@ import rikka.shizuku.Shizuku
 fun AgentSettingsScreen(
     onBack: () -> Unit,
     isDarkTheme: Boolean,
-    onThemeChange: (Boolean) -> Unit
+    onThemeChange: (Boolean) -> Unit,
+    initialFolder: String? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -171,7 +172,7 @@ fun AgentSettingsScreen(
 
     var wakeWordEnabled by remember { mutableStateOf(SecureKeyStore.isWakeWordEnabled(context)) }
     var soundEffectsEnabled by remember { mutableStateOf(SecureKeyStore.isSoundEffectsEnabled(context)) }
-    var selectedFolder by remember { mutableStateOf<String?>(null) }
+    var selectedFolder by remember(initialFolder) { mutableStateOf<String?>(initialFolder) }
 
     val handleSettingsBack: () -> Unit = {
         when {

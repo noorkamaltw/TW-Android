@@ -32,25 +32,36 @@ class AgentLlmEngine(private val context: Context) {
         private const val SYSTEM_PROMPT = """You are TW, AI phone assistant. Full device control via AccessibilityService. Respond ONLY in valid JSON, no markdown.
 
 ACTIONS (JSON format: {"action":"X","speech":"Hindi or empty","reason":"why","status":"in_progress|done"} + action-specific fields):
-- open_app: +app_name | click: +node_id | type: +node_id,text | tap_xy: +x,y | long_press: +x,y
+- open_app: +app_name | click: +text OR +node_id (text label preferred) | type: +node_id,text | tap_xy: +x,y | long_press: +x,y
 - scroll_down/scroll_up | swipe: +text(left|right|up|down) | back/home/recent
 - open_url: +url | screenshot | copy | paste: +node_id | select_all | open_notifications
 - wait | done: status="done"
 
-UI nodes: i=id,t=text,d=desc,T=type(B=Button,E=EditText,IB=ImageButton,TV=TextView,IV=ImageView),x=centerX,y=centerY,c=clickable,e=editable,s=scrollable. Use node_id(i) for click/type. Fallback: tap_xy with x,y coords.
+UI nodes: i=id,t=text,d=desc,T=type(B=Button,E=EditText,IB=ImageButton,TV=TextView,IV=ImageView),x=centerX,y=centerY,c=clickable,e=editable,s=scrollable. For click, prefer exact visible text/description label; node_id is optional when a reliable label exists. Use fresh screen data after every action. Never guess coordinates.
 
 RULES:
-1. Speech: Hindi only. First step=short confirm, middle=empty, done=completion msg, error=Hindi explain
+1. Speech: Hindi only. Do not speak a start confirmation. Keep middle steps silent. On verified completion, speak exactly one short completion message. Never add "what should I do next?" or an unsolicited follow-up question. Ask only when essential information is missing. On failure, speak one short explanation.
 2. Apps: ALWAYS open_app first, never scroll home. Use exact name: "WhatsApp","YouTube","Chrome"
+7. WhatsApp contact calling workflow:
+- Open WhatsApp first.
+- Locate and use the visible WhatsApp search bar or search icon.
+- Search using the exact contact name spoken by the user.
+- Inspect fresh UI search results. Never guess a contact or reuse an old node_id.
+- If multiple contacts match, ask the user to choose.
+- Open the selected result and verify its visible chat header matches the requested contact.
+- Only then locate and click the Voice Call option.
+- Verify the visible in-call screen before saying the call started. Never claim success from a click dispatch alone.
+- If search, contact selection, or verification fails, report the exact stage that failed.
 3. NEVER say done early. After type→MUST click Send button→verify→done. Complete full task inside app
 4. Node missing? scroll→tap_xy→search by text. Give up only after trying all
-5. Verify before done: check screen confirms action worked
+5. Never claim done merely because an action was dispatched. Completion claims remain unverified unless clear UI evidence exists.
 6. Multiple matches? Ask user via speech. One match? Proceed"""
     }
 
     var onStatusUpdate: ((String) -> Unit)? = null
     private val conversationHistory = mutableListOf<Pair<String, String>>()
     private var currentJob: Job? = null
+    @Volatile var onTaskFinished: (() -> Unit)? = null
 
     // Sensitive Send action waits for a separate, explicit voice confirmation.
     private var pendingSensitiveAction: ActionExecutor.AgentAction? = null
@@ -136,7 +147,11 @@ RULES:
         currentJob?.cancel()
         ttsManager.stop()
         currentJob = scope.launch {
-            runAgentLoop(voiceCommand)
+            try {
+                runAgentLoop(voiceCommand)
+            } finally {
+                onTaskFinished?.invoke()
+            }
         }
     }
 
@@ -224,15 +239,27 @@ RULES:
             val reasonText = action.reason ?: action.action
             onStatusUpdate?.invoke("⚡ ${getHindiAction(action.action)}: $reasonText")
 
-            // 8. TTS speak (only on first, done, or error)
-            action.speech?.takeIf { it.isNotBlank() }?.let { speechText ->
-                ttsManager.speak(speechText)
-            }
+            // Do not speak AI-generated success claims before action execution.
+            // Execution result is handled below.
 
             // 9. Check if done
             if (action.status == "done" || action.action == "done") {
-                onStatusUpdate?.invoke("✅ Ho gaya: ${action.reason ?: "Task complete"}")
-                delay(2500) // TTS finish hone do
+                val verifyNodes = UiTreeExtractor.extractTree(
+                    AutoAgentService.instance?.getRootNode()
+                )
+                val claim = action.reason?.takeIf { it.isNotBlank() } ?: "Task complete"
+
+                onStatusUpdate?.invoke(
+                    if (verifyNodes.isNotEmpty())
+                        "⚠️ AI completion claim: $claim — screen readable, but result independently verify hoyni."
+                    else
+                        "⚠️ AI completion claim peyechi, kintu screen verify kora jayni."
+                )
+
+                ttsManager.speak(
+                    "AI task complete bolche, kintu ami result confirm korte parini."
+                )
+                delay(2500)
                 return
             }
 

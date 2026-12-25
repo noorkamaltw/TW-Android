@@ -8,6 +8,7 @@ import android.util.Log
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 /**
  * ConversationHistoryStore — Persists full conversation turns, action summaries,
@@ -23,9 +24,10 @@ class ConversationHistoryStore(context: Context) {
     companion object {
         private const val TAG = "ConversationHistory"
         private const val DB_NAME = "tw_history.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
 
         private const val TABLE_CONVERSATIONS = "conversations"
+        private const val TABLE_TASKS = "scheduled_tasks"
         private const val COL_ID = "id"
         private const val COL_SESSION_ID = "session_id"
         private const val COL_TIMESTAMP = "timestamp"
@@ -59,6 +61,17 @@ class ConversationHistoryStore(context: Context) {
         val actionSummary: String?
     )
 
+    data class TaskEntry(
+        val id: String,
+        val createdAt: Long,
+        val scheduledAt: Long?,
+        val date: String,
+        val time: String,
+        val platform: String,
+        val details: String,
+        val status: String
+    )
+
     private class DatabaseHelper(context: Context) :
         SQLiteOpenHelper(context, DB_NAME, null, DB_VERSION) {
 
@@ -78,11 +91,30 @@ class ConversationHistoryStore(context: Context) {
             db.execSQL(createQuery)
             db.execSQL("CREATE INDEX idx_session ON $TABLE_CONVERSATIONS ($COL_SESSION_ID)")
             db.execSQL("CREATE INDEX idx_timestamp ON $TABLE_CONVERSATIONS ($COL_TIMESTAMP)")
+            createTasksTable(db)
+        }
+
+        private fun createTasksTable(db: SQLiteDatabase) {
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS $TABLE_TASKS (
+                    id TEXT PRIMARY KEY NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    scheduled_at INTEGER,
+                    task_date TEXT NOT NULL,
+                    task_time TEXT NOT NULL,
+                    platform TEXT NOT NULL,
+                    details TEXT NOT NULL,
+                    status TEXT NOT NULL
+                )
+            """.trimIndent())
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS idx_task_schedule " +
+                    "ON $TABLE_TASKS (status, scheduled_at)"
+            )
         }
 
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            db.execSQL("DROP TABLE IF EXISTS $TABLE_CONVERSATIONS")
-            onCreate(db)
+            if (oldVersion < 2) createTasksTable(db)
         }
     }
 
@@ -248,6 +280,67 @@ class ConversationHistoryStore(context: Context) {
         return list
     }
 
+
+    // Replace one TW reply and remove later messages from that conversation branch.
+    fun replaceChatAssistantMessage(
+        sessionId: String,
+        messageIndex: Int,
+        newText: String
+    ): Boolean {
+        if (!sessionId.startsWith("chat_") || messageIndex < 0 || newText.isBlank()) {
+            return false
+        }
+
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            var targetId = -1L
+            var targetTimestamp = -1L
+
+            db.rawQuery(
+                "SELECT $COL_ID, $COL_TIMESTAMP, $COL_SPEAKER FROM $TABLE_CONVERSATIONS " +
+                    "WHERE $COL_SESSION_ID = ? ORDER BY $COL_TIMESTAMP ASC, $COL_ID ASC LIMIT 1 OFFSET ?",
+                arrayOf(sessionId, messageIndex.toString())
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) return false
+                targetId = cursor.getLong(0)
+                targetTimestamp = cursor.getLong(1)
+                if (cursor.getString(2) != "tw") return false
+            }
+
+            val values = ContentValues().apply {
+                put(COL_TEXT, newText)
+            }
+            val updated = db.update(
+                TABLE_CONVERSATIONS,
+                values,
+                "$COL_ID = ? AND $COL_SESSION_ID = ? AND $COL_SPEAKER = ?",
+                arrayOf(targetId.toString(), sessionId, "tw")
+            )
+            if (updated != 1) return false
+
+            db.delete(
+                TABLE_CONVERSATIONS,
+                "$COL_SESSION_ID = ? AND " +
+                    "($COL_TIMESTAMP > ? OR ($COL_TIMESTAMP = ? AND $COL_ID > ?))",
+                arrayOf(
+                    sessionId,
+                    targetTimestamp.toString(),
+                    targetTimestamp.toString(),
+                    targetId.toString()
+                )
+            )
+
+            db.setTransactionSuccessful()
+            return true
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to regenerate Chat Page reply", e)
+            return false
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun deleteChatSession(sessionId: String) {
         if (!sessionId.startsWith("chat_")) return
         try {
@@ -256,6 +349,89 @@ class ConversationHistoryStore(context: Context) {
             )
         } catch (e: Exception) {
             Log.e(TAG, "Failed to delete Chat Page session", e)
+        }
+    }
+
+
+    fun saveTask(
+        date: String,
+        time: String,
+        platform: String,
+        details: String,
+        scheduledAt: Long? = null
+    ): String? {
+        if (details.isBlank() || platform.isBlank()) return null
+        return try {
+            val id = UUID.randomUUID().toString()
+            val values = ContentValues().apply {
+                put("id", id)
+                put("created_at", System.currentTimeMillis())
+                if (scheduledAt == null) putNull("scheduled_at")
+                else put("scheduled_at", scheduledAt)
+                put("task_date", date)
+                put("task_time", time)
+                put("platform", platform)
+                put("details", details)
+                put("status", "PENDING")
+            }
+            dbHelper.writableDatabase.insertOrThrow(TABLE_TASKS, null, values)
+            id
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to save task", e)
+            null
+        }
+    }
+
+    fun getTasks(): List<TaskEntry> {
+        val tasks = mutableListOf<TaskEntry>()
+        try {
+            dbHelper.readableDatabase.query(
+                TABLE_TASKS, null, null, null, null, null, "created_at DESC"
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val scheduleIndex = cursor.getColumnIndexOrThrow("scheduled_at")
+                    tasks.add(TaskEntry(
+                        id = cursor.getString(cursor.getColumnIndexOrThrow("id")),
+                        createdAt = cursor.getLong(cursor.getColumnIndexOrThrow("created_at")),
+                        scheduledAt = if (cursor.isNull(scheduleIndex)) null else cursor.getLong(scheduleIndex),
+                        date = cursor.getString(cursor.getColumnIndexOrThrow("task_date")),
+                        time = cursor.getString(cursor.getColumnIndexOrThrow("task_time")),
+                        platform = cursor.getString(cursor.getColumnIndexOrThrow("platform")),
+                        details = cursor.getString(cursor.getColumnIndexOrThrow("details")),
+                        status = cursor.getString(cursor.getColumnIndexOrThrow("status"))
+                    ))
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to load tasks", e)
+        }
+        return tasks
+    }
+
+    fun getPendingTasks(): List<TaskEntry> =
+        getTasks().filter { it.status == "PENDING" }
+
+    fun updateTaskStatus(taskId: String, status: String): Boolean {
+        if (status !in setOf("PENDING", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "NEEDS_REVIEW")) return false
+        return try {
+            val values = ContentValues().apply { put("status", status) }
+            dbHelper.writableDatabase.update(
+                TABLE_TASKS, values, "id = ?", arrayOf(taskId)
+            ) == 1
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to update task status", e)
+            false
+        }
+    }
+
+    fun deleteTask(taskId: String): Boolean {
+        return try {
+            dbHelper.writableDatabase.delete(
+                TABLE_TASKS, "id = ?", arrayOf(taskId)
+            ) == 1
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete task", e)
+            false
         }
     }
 

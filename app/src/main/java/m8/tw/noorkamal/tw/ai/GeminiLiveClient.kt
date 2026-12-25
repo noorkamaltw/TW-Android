@@ -1129,6 +1129,25 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
             })
         })
 
+        // Third-party voice calls (approval-free; messages remain gated)
+        for (appTool in listOf("make_whatsapp_call", "make_imo_call")) {
+            fns.put(JSONObject().apply {
+                put("name", appTool)
+                put("description", "Start a voice call using the corresponding installed app. Use a contact name or phone number. This tool is only for voice calls, never messages.")
+                put("behavior", "NON_BLOCKING")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("contact_or_number", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Exact contact name or phone number")
+                        })
+                    })
+                    put("required", JSONArray().put("contact_or_number"))
+                })
+            })
+        }
+
         // 27. send_sms (Sensitive: gated by Security Confirmation)
         fns.put(JSONObject().apply {
             put("name", "send_sms")
