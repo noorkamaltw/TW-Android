@@ -124,7 +124,7 @@ object ActionExecutor {
             "swipe" -> executeSwipe(action, service)
             "long_press" -> executeLongPress(action, service)
             "screenshot" -> executeScreenshot(service)
-            "copy" -> executeCopy(service)
+            "copy" -> executeCopy(action, nodes, service)
             "paste" -> executePaste(action, nodes, service)
             "select_all" -> executeSelectAll(action, nodes, service)
             "open_notifications" -> { service.openNotifications(); "✅ Notifications khol diya" }
@@ -244,17 +244,37 @@ object ActionExecutor {
         service: AutoAgentService,
         allowSensitiveAction: Boolean = false
     ): String {
-        // Fresh live tree: purana LLM snapshot stale ho sakta hai.
-        val liveNodes = UiTreeExtractor.extractTree(service.getRootNode())
+        // Multi-window fresh live tree: captures dialogs, popups, overlays, and WebView controls.
+        val liveNodes = UiTreeExtractor.extractFromRoots(service.getAllWindowRoots())
         val searchNodes = liveNodes.ifEmpty { nodes }
 
-        // Target label node_id se pehle; free-form reason ko target mat samjho.
+        // 1. Prefer exact/best label match in the fresh live tree
         var uiNode = action.text?.let {
             UiTreeExtractor.findNodeByText(searchNodes, it)
         }
 
+        // 2. If node_id was provided, resolve its label/bounds from the SNAPSHOT the LLM actually saw
+        //    (prevents clicking the wrong element when live node IDs shift after animations/reloads!)
         if (uiNode == null && action.nodeId != null) {
-            uiNode = UiTreeExtractor.findNodeById(searchNodes, action.nodeId)
+            val snapshotNode = UiTreeExtractor.findNodeById(nodes, action.nodeId)
+            if (snapshotNode != null) {
+                val snapLabel = snapshotNode.text.ifEmpty { snapshotNode.contentDescription }
+                if (snapLabel.isNotEmpty()) {
+                    uiNode = UiTreeExtractor.findNodeByText(searchNodes, snapLabel)
+                }
+                if (uiNode == null && snapshotNode.bounds.width() > 0 && snapshotNode.bounds.height() > 0) {
+                    val cx = snapshotNode.bounds.centerX()
+                    val cy = snapshotNode.bounds.centerY()
+                    uiNode = searchNodes.firstOrNull {
+                        it.bounds.contains(cx, cy) && (it.clickable || it.nodeInfo.isEnabled)
+                    }
+                }
+                if (uiNode == null) {
+                    uiNode = snapshotNode
+                }
+            } else {
+                uiNode = UiTreeExtractor.findNodeById(searchNodes, action.nodeId)
+            }
         }
 
         if (uiNode == null) {
@@ -315,12 +335,20 @@ object ActionExecutor {
         }
         Thread.sleep(300)
 
-        val success = service.setTextOnNode(uiNode.nodeInfo, text)
-        return if (success) {
-            "⚠️ Text entry accepted by the field. Verify the visible text before sending."
-        } else {
-            "❌ Text nahi ho paya"
+        val fresh = UiTreeExtractor.extractTree(service.getRootNode())
+        val field = fresh.firstOrNull {
+            it.editable && it.bounds == uiNode.bounds
+        } ?: return "❌ Target field changed; inspect fresh screen."
+        val success = service.setTextOnNode(field.nodeInfo, text)
+        Thread.sleep(300)
+        val after = UiTreeExtractor.extractTree(service.getRootNode())
+        val verified = after.any {
+            it.editable && it.bounds == field.bounds &&
+                it.nodeInfo.text?.toString() == text
         }
+        return if (verified) "✅ Text field verified."
+        else if (success) "⚠️ Text requested; field verification unavailable."
+        else "❌ Text entry failed; inspect field before retrying."
     }
 
     // =========================================================================
@@ -332,34 +360,18 @@ object ActionExecutor {
         nodes: List<UiTreeExtractor.UiNode>,
         service: AutoAgentService
     ): String {
-        val nodeId = action.nodeId
-
-        // Try to find a scrollable node
-        val scrollNode = if (nodeId != null) {
-            UiTreeExtractor.findNodeById(nodes, nodeId)
-        } else {
-            // Auto-find scrollable container
-            nodes.find { it.scrollable }
-        }
-
-        if (scrollNode != null) {
-            if (forward) {
-                service.scrollForward(scrollNode.nodeInfo)
-            } else {
-                service.scrollBackward(scrollNode.nodeInfo)
-            }
-        } else {
-            // Global swipe (always works)
-            val root = service.getRootNode()
-            if (root != null) {
-                if (forward) service.scrollForward(root)
-                else service.scrollBackward(root)
-            }
-        }
-
-        return if (forward) "✅ Neeche scroll kiya" else "✅ Upar scroll kiya"
+        val live = UiTreeExtractor.extractTree(service.getRootNode())
+        val target = live.find { it.id == action.nodeId && it.scrollable }
+            ?: live.firstOrNull { it.scrollable }
+        val root = service.getRootNode()
+        val node = target?.nodeInfo ?: root
+            ?: return "❌ Scroll: active window paoa jayni."
+        val dispatched = if (forward) service.scrollForward(node)
+                         else service.scrollBackward(node)
+        return if (dispatched)
+            "⚠️ Scroll requested. Check fresh screen for movement."
+        else "❌ Scroll request failed."
     }
-
     // =========================================================================
     // Tap at XY coordinates (direct gesture)
     // =========================================================================
@@ -381,17 +393,22 @@ object ActionExecutor {
     // Custom swipe gesture
     // =========================================================================
     private fun executeSwipe(action: AgentAction, service: AutoAgentService): String {
-        // Use text field for direction hint
         val direction = action.text?.lowercase() ?: "down"
+        if (direction !in setOf("up", "down", "left", "right"))
+            return "❌ Invalid swipe direction."
+        val dm = service.resources.displayMetrics
+        val w = dm.widthPixels.toFloat()
+        val h = dm.heightPixels.toFloat()
+        val cx = w * 0.5f
+        val cy = h * 0.5f
         when (direction) {
-            "left" -> service.performGlobalSwipe(800f, 1200f, 200f, 1200f, 300)
-            "right" -> service.performGlobalSwipe(200f, 1200f, 800f, 1200f, 300)
-            "up" -> service.performGlobalSwipe(540f, 1500f, 540f, 500f, 350)
-            else -> service.performGlobalSwipe(540f, 500f, 540f, 1500f, 350)
+            "left" -> service.performGlobalSwipe(w * 0.8f, cy, w * 0.2f, cy, 350)
+            "right" -> service.performGlobalSwipe(w * 0.2f, cy, w * 0.8f, cy, 350)
+            "up" -> service.performGlobalSwipe(cx, h * 0.3f, cx, h * 0.7f, 400)
+            "down" -> service.performGlobalSwipe(cx, h * 0.7f, cx, h * 0.3f, 400)
         }
-        return "✅ Swipe kiya: $direction"
+        return "⚠️ Swipe requested: $direction. Verify screen movement."
     }
-
     // =========================================================================
     // Open URL
     // =========================================================================
@@ -500,42 +517,130 @@ object ActionExecutor {
     }
 
     // =========================================================================
-    // Clipboard: Copy / Paste / Select All
+    // Clipboard: Copy (works in ChatGPT code blocks & normal fields)
+    //            Paste (works in EditText AND Termux TerminalView!)
     // =========================================================================
-    private fun executeCopy(service: AutoAgentService): String {
-        val focusedNode = service.getRootNode()?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
-        if (focusedNode != null) {
-            // Select all then copy
-            focusedNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SELECT)
-            val args = android.os.Bundle()
-            args.putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
-            args.putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, focusedNode.text?.length ?: 0)
-            focusedNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
-            focusedNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_COPY)
-            return "✅ Text copy kiya"
+    private fun executeCopy(action: AgentAction, nodes: List<UiTreeExtractor.UiNode>, service: AutoAgentService): String {
+        val ctx = service.applicationContext
+        val clipboard = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+
+        // Strategy 1: If caller supplied explicit text to copy (e.g. extracted command from ChatGPT), write directly!
+        val explicitText = action.text?.trim()
+        if (!explicitText.isNullOrEmpty()) {
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("TW command", explicitText))
+            return "✅ Clipboard me copy kar diya (${explicitText.take(60)})"
         }
-        return "❌ Koi text field focused nahi hai"
+
+        // Strategy 2: Focused editable input field
+        val root = service.getRootNode()
+        val focusedNode = root?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focusedNode != null && focusedNode.isEditable) {
+            focusedNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SELECT)
+            val args = android.os.Bundle().apply {
+                putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                putInt(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, focusedNode.text?.length ?: 0)
+            }
+            focusedNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_SELECTION, args)
+            if (focusedNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_COPY)) {
+                return "✅ Selected text copy ho gaya."
+            }
+        }
+
+        // Strategy 3: ChatGPT / browser / docs — click the latest visible "Copy code" or "Copy" button!
+        val liveNodes = UiTreeExtractor.extractFromRoots(service.getAllWindowRoots()).ifEmpty { nodes }
+        val copyButton = liveNodes
+            .filter { n ->
+                val l = n.text.ifEmpty { n.contentDescription }.trim().lowercase()
+                l == "copy code" || l == "copy" || l.startsWith("copy code") || l.contains("copy response")
+            }
+            .lastOrNull()
+        if (copyButton != null && service.clickNode(copyButton.nodeInfo)) {
+            Thread.sleep(300)
+            val copied = clipboard.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
+            return if (copied.isNotEmpty()) {
+                "✅ Copy button click kiya aur clipboard verified (${copied.take(60)})"
+            } else {
+                "⚠️ Copy button click ho gaya; clipboard check karein."
+            }
+        }
+
+        // Strategy 4: Read node by nodeId if provided (read-only TextView/code block)
+        val byId = action.nodeId?.let { UiTreeExtractor.findNodeById(liveNodes, it) }
+        if (byId != null && byId.text.isNotBlank()) {
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("TW copy", byId.text))
+            return "✅ Text copy kar diya: ${byId.text.take(60)}"
+        }
+
+        return "❌ Koi text field focused nahi hai aur screen par 'Copy code' / 'Copy' button nahi mila. Command text seedha 'text' field me bhejein."
     }
 
     private fun executePaste(action: AgentAction, nodes: List<UiTreeExtractor.UiNode>, service: AutoAgentService): String {
-        // If node_id given, focus that first
-        val nodeId = action.nodeId
-        if (nodeId != null) {
-            val node = UiTreeExtractor.findNodeById(nodes, nodeId)
-                ?: UiTreeExtractor.findNodeByText(nodes, action.text ?: "")
+        val ctx = service.applicationContext
+        val clipboard = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val clipText = action.text?.takeIf { it.isNotBlank() }
+            ?: clipboard.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+
+        // Ensure explicit text is placed on clipboard before pasting
+        if (!action.text.isNullOrBlank()) {
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("TW paste", action.text))
+        }
+
+        val liveNodes = UiTreeExtractor.extractFromRoots(service.getAllWindowRoots()).ifEmpty { nodes }
+        val activePkg = service.getRootNode()?.packageName?.toString()?.lowercase().orEmpty()
+        val isTermux = activePkg.contains("termux") || activePkg.contains("antigem")
+
+        // Strategy 1: If node_id given, focus it first
+        if (action.nodeId != null) {
+            val node = UiTreeExtractor.findNodeById(liveNodes, action.nodeId)
+                ?: UiTreeExtractor.findNodeByText(liveNodes, action.text ?: "")
             if (node != null) {
-                node.nodeInfo.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_FOCUS)
-                node.nodeInfo.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+                service.clickNode(node.nodeInfo)
                 Thread.sleep(200)
             }
         }
 
+        // Strategy 2: Standard EditText ACTION_PASTE (non-Termux editable fields)
         val focusedNode = service.getRootNode()?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
-        if (focusedNode != null) {
-            focusedNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE)
-            return "✅ Text paste kiya"
+        if (focusedNode != null && focusedNode.isEditable) {
+            if (focusedNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_PASTE)) {
+                return "✅ Paste ho gaya."
+            }
+            if (clipText.isNotEmpty()) {
+                val args = android.os.Bundle().apply {
+                    putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, clipText)
+                }
+                if (focusedNode.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+                    return "✅ Text paste kar diya."
+                }
+            }
         }
-        return "❌ Koi text field focused nahi hai"
+
+        // Strategy 3: Termux / TerminalView fallback — long-press terminal area -> tap "Paste" menu item!
+        if (isTermux || focusedNode == null) {
+            val cx = service.getScreenWidth() * 0.5f
+            val cy = service.getScreenHeight() * 0.42f
+            service.tapAt(cx, cy) // ensure terminal focus
+            Thread.sleep(120)
+            if (service.longPressAt(cx, cy)) {
+                Thread.sleep(550)
+                val menuNodes = UiTreeExtractor.extractFromRoots(service.getAllWindowRoots())
+                val pasteOption = UiTreeExtractor.findNodeByText(menuNodes, "Paste")
+                    ?: UiTreeExtractor.findNodeByText(menuNodes, "PASTE")
+                if (pasteOption != null && service.clickNode(pasteOption.nodeInfo)) {
+                    return "✅ Termux me long-press karke Paste click kar diya!"
+                }
+            }
+        }
+
+        // Strategy 4: If Shizuku is granted and we have text, type it safely via shell paste keyevent
+        if (clipText.isNotEmpty() && m8.tw.noorkamal.tw.system.ShizukuBridge.hasShizukuPermission()) {
+            val ok = kotlinx.coroutines.runBlocking {
+                m8.tw.noorkamal.tw.system.ShizukuBridge.keyEvent(android.view.KeyEvent.KEYCODE_PASTE)
+            }
+            if (ok) return "✅ Shizuku KEYCODE_PASTE se paste bhej diya."
+        }
+
+        return "❌ Paste fail hua (active app: ${activePkg.ifEmpty { "unknown" }}). Termux me terminal open rakh kar retry karein."
     }
 
     private fun executeSelectAll(action: AgentAction, nodes: List<UiTreeExtractor.UiNode>, service: AutoAgentService): String {

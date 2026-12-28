@@ -15,8 +15,8 @@ class GeminiProvider : LlmProvider {
     override val id = "gemini"
     override val displayName = "Gemini"
     override val baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai"
-    override val defaultModel = "gemini-2.0-flash"
-    override val defaultFallbackModel = "gemini-1.5-flash"
+    override val defaultModel = "gemini-3.5-flash"
+    override val defaultFallbackModel = "gemini-2.5-flash"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)

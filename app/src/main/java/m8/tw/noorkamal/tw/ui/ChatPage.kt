@@ -699,6 +699,21 @@ fun ChatPage(onBack: () -> Unit) {
                                         "role" to if (it.speaker == "user") "user" else "assistant",
                                         "content" to it.text
                                     )
+                                }.toMutableList()
+
+                                // Automatically enrich time-sensitive / latest queries with live Google Search grounding!
+                                val needsLiveData = Regex(
+                                    "\\b(latest|today|aaj|news|khabar|current|abhi|now|price|score|weather|mausam|update|release|2025|2026|2027|recent|who is|kaun hai)\\b",
+                                    RegexOption.IGNORE_CASE
+                                ).containsMatchIn(textToSend)
+                                if (needsLiveData) {
+                                    val webEvidence = GroqApiClient.groundedWebSearch(context, textToSend)
+                                    if (!webEvidence.isNullOrBlank()) {
+                                        promptMessages.add(
+                                            0,
+                                            mapOf("role" to "system", "content" to "Use this verified live web search data to answer accurately and cite sources:\n$webEvidence")
+                                        )
+                                    }
                                 }
 
                                 val reply = GroqApiClient.groqFirstChat(

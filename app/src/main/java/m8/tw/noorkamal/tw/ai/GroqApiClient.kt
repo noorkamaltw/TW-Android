@@ -269,7 +269,7 @@ object GroqApiClient {
                     ?.optString("text")
                     .orEmpty()
                 if (text.isNotBlank()) {
-                    if (transcript.isNotEmpty()) transcript.append("\\n")
+                    if (transcript.isNotEmpty()) transcript.append("\n")
                     transcript.append(text)
                 }
             }
@@ -394,9 +394,13 @@ object GroqApiClient {
         messages: List<Map<String, String>>, model: String
     ): String? = withContext(Dispatchers.IO) {
         val workingMessages = messages.map { it.toMap() }.toMutableList()
+        val currentDateTime = java.text.SimpleDateFormat("EEEE, d MMMM yyyy HH:mm", java.util.Locale.ENGLISH)
+            .format(java.util.Date())
         val professionalInstruction = """
-You are TW, a professional AI assistant. Write complete, clear, well-organized answers.
+You are TW, a professional AI assistant. Current local date and time on the user's phone: $currentDateTime.
+Always treat this date as today when answering time-sensitive questions.
 
+Write complete, clear, well-organized answers.
 Use the user's language naturally. Explain information line by line with readable paragraph spacing.
 Use meaningful headings when an answer has multiple sections.
 Use numbered steps for procedures and bullet lists for related points.
@@ -582,6 +586,83 @@ Preserve relevant conversation context. Do not invent facts or omit important st
                 choices.getJSONObject(0).optJSONObject("message")?.optString("content")
             } else null
         }
+    }
+
+
+    // Native Gemini Google Search grounding with latest model fallbacks.
+    // Never treat an ungrounded model answer as a verified web result.
+    suspend fun groundedWebSearch(
+        context: Context, query: String
+    ): String? = withContext(Dispatchers.IO) {
+        val provider = getProvider("gemini") ?: return@withContext null
+        val key = provider.getApiKey(context)?.trim()
+            ?.takeIf { it.isNotEmpty() } ?: return@withContext null
+        if (query.isBlank()) return@withContext null
+
+        val today = java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.ENGLISH).format(java.util.Date())
+        val prompt = "Today's date is $today. Research this query using Google Search. Give factual, up-to-date dated results in the query's language. Distinguish publication dates from event dates. Do not invent facts. Query: " + query.take(1500)
+        val part = JSONObject().put("text", prompt)
+        val content = JSONObject().put("role", "user").put("parts", JSONArray().put(part))
+        val tool = JSONObject().put("google_search", JSONObject())
+        val payload = JSONObject()
+            .put("contents", JSONArray().put(content))
+            .put("tools", JSONArray().put(tool))
+
+        val searchModels = listOf(
+            primaryModel(context, provider),
+            "gemini-3.5-flash",
+            "gemini-3.8-flash",
+            "gemini-2.5-flash"
+        ).map { it.removePrefix("models/") }.distinct()
+
+        for (model in searchModels) {
+            val request = Request.Builder()
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                .addHeader("x-goog-api-key", key)
+                .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+            try {
+                checkAndThrottleRateLimit(context)
+                client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        Log.w(TAG, "Web search HTTP ${response.code} on $model")
+                        if (response.code == 401 || response.code == 403) return@withContext null
+                        return@use
+                    }
+                    val body = response.body?.string() ?: return@use
+                    val candidate = JSONObject(body).optJSONArray("candidates")
+                        ?.optJSONObject(0) ?: return@use
+                    val metadata = candidate.optJSONObject("groundingMetadata")
+                    val chunks = metadata?.optJSONArray("groundingChunks")
+                    val sources = mutableListOf<String>()
+                    if (chunks != null) {
+                        for (i in 0 until chunks.length()) {
+                            val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+                            val url = web.optString("uri")
+                            if (url.startsWith("https://") || url.startsWith("http://")) {
+                                sources.add(web.optString("title") + " — " + url)
+                            }
+                        }
+                    }
+                    val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: return@use
+                    val answer = (0 until parts.length()).mapNotNull { i ->
+                        val p = parts.optJSONObject(i)
+                        if (p?.optBoolean("thought") == true) null
+                        else p?.optString("text")?.takeIf { it.isNotBlank() }
+                    }.joinToString("\n")
+                    if (sources.isNotEmpty() && answer.isNotBlank()) {
+                        return@withContext "SEARCH RESULT (live Google Search via $model as of $today):\n" +
+                            answer.take(6000) +
+                            "\nSources:\n" + sources.distinct().take(8).joinToString("\n")
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Web search failed on $model: ${e.javaClass.simpleName}")
+            }
+        }
+        null
     }
 
     private class RateLimitException(val retryAfterMs: Long) : Exception("Rate limited")

@@ -478,8 +478,7 @@ AUTONOMOUS OPERATING DIRECTIVES:
         flushTranscriptsToHistory()
 
         val service = AutoAgentService.instance
-        val rootNode = service?.getRootNode()
-        val currentNodes = if (rootNode != null) UiTreeExtractor.extractTree(rootNode) else emptyList()
+        val currentNodes = if (service != null) UiTreeExtractor.extractFromRoots(service.getAllWindowRoots()) else emptyList()
         val args = call.args
 
         val actionSummary = getHindiActionName(call.name, args)
@@ -779,11 +778,13 @@ AUTONOMOUS OPERATING DIRECTIVES:
             }
             "clipboard_action" -> {
                 val action = args.optString("action", "copy")
+                val text = args.optString("text").takeIf { it.isNotEmpty() }
+                val nodeId = if (args.has("nodeId")) args.optInt("nodeId") else null
                 ActionExecutor.execute(
                     ActionExecutor.AgentAction(
                         action = action,
-                        nodeId = null,
-                        text = null,
+                        nodeId = nodeId,
+                        text = text,
                         appName = null,
                         url = null,
                         speech = null,
@@ -794,6 +795,17 @@ AUTONOMOUS OPERATING DIRECTIVES:
                     ),
                     currentNodes
                 )
+            }
+            "web_search" -> {
+                val query = args.optString("query").ifBlank { args.optString("text") }
+                if (query.isBlank()) {
+                    "❌ Search query khaali hai"
+                } else {
+                    val result = runBlocking {
+                        m8.tw.noorkamal.tw.ai.GroqApiClient.groundedWebSearch(context, query)
+                    }
+                    result ?: "❌ Live web search fail hui ya verified sources nahi mile."
+                }
             }
             "read_screen" -> {
                 "✅ Screen read ho gaya"
@@ -1134,7 +1146,7 @@ AUTONOMOUS OPERATING DIRECTIVES:
 
         val scheduling = when {
             executionResult.startsWith("❌") -> "INTERRUPT" // Alert model immediately on failures
-            call.name in setOf("analyze_current_screen", "inspect_real_world", "get_system_diagnostics", "read_latest_otp", "get_recent_notifications", "search_contacts", "read_file", "list_directory", "manage_web_server") -> "INTERRUPT"
+            call.name in setOf("web_search", "clipboard_action", "analyze_current_screen", "inspect_real_world", "get_system_diagnostics", "read_latest_otp", "get_recent_notifications", "search_contacts", "read_file", "list_directory", "manage_web_server") -> "INTERRUPT"
             else -> "WHEN_IDLE"
         }
 
@@ -1157,6 +1169,7 @@ AUTONOMOUS OPERATING DIRECTIVES:
             "open_url" -> "Link open kar raha hoon: ${args.optString("url")}"
             "take_screenshot" -> "Screenshot capture kar raha hoon, Sir"
             "clipboard_action" -> "Clipboard action kar raha hoon, Sir"
+            "web_search" -> "Live web search kar raha hoon, Sir: ${args.optString("query")}"
             "read_screen" -> "Screen inspect kar raha hoon, Sir"
             "lock_phone" -> "Phone lock kar raha hoon, Sir"
             "toggle_wifi" -> "Wi-Fi ${if (args.optBoolean("enable", true)) "on" else "off"} kar raha hoon, Sir"

@@ -14,8 +14,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 object UiTreeExtractor {
 
     private const val TAG = "UiTreeExtractor"
-    private const val MAX_DEPTH = 22
-    private const val MAX_NODES = 350  // Larger trees for complex screens
+    private const val MAX_DEPTH = 30
+    private const val MAX_NODES = 600  // Support dense ChatGPT, browser & Settings screens
 
     // Types to skip even if they have content (purely decorative)
     private val SKIP_TYPES = setOf(
@@ -180,8 +180,24 @@ object UiTreeExtractor {
     }
 
     /**
+     * Extract UI tree from multiple window roots (active app + dialogs/overlays).
+     */
+    fun extractFromRoots(roots: List<AccessibilityNodeInfo>): List<UiNode> {
+        val combined = mutableListOf<UiNode>()
+        var nextId = 1
+        for (root in roots) {
+            val part = extractTree(root)
+            for (n in part) {
+                combined.add(n.copy(id = nextId++))
+                if (combined.size >= MAX_NODES) return combined
+            }
+        }
+        return combined
+    }
+
+    /**
      * Find a node by text content (fuzzy match).
-     * Used as fallback when node_id doesn't match.
+     * Prefers exact matches, then best partial match (clickable > enabled > editable > concise label).
      */
     fun findNodeByText(nodes: List<UiNode>, text: String): UiNode? {
         val query = text.trim()
@@ -193,32 +209,39 @@ object UiTreeExtractor {
         }
 
         if (exact.isNotEmpty()) {
-            return exact.maxByOrNull {
-                (if (it.clickable) 8 else 0) +
-                (if (it.nodeInfo.isEnabled) 4 else 0) +
-                (if (it.editable) 2 else 0) +
-                (if (it.bounds.width() > 0 && it.bounds.height() > 0) 1 else 0)
-            }
+            return exact.maxByOrNull { scoreNode(it, query) }
         }
 
         val partial = nodes.filter {
             it.text.contains(query, true) ||
             it.contentDescription.contains(query, true)
         }
-
-        if (partial.isEmpty()) return null
-
-        val best = partial.maxByOrNull {
-            (if (it.clickable) 8 else 0) +
-            (if (it.nodeInfo.isEnabled) 4 else 0) +
-            (if (it.bounds.width() > 0 && it.bounds.height() > 0) 1 else 0)
-        } ?: return null
-
-        val equallyGood = partial.count {
-            it.clickable == best.clickable &&
-            it.nodeInfo.isEnabled == best.nodeInfo.isEnabled
+        if (partial.isNotEmpty()) {
+            return partial.maxByOrNull { scoreNode(it, query) }
         }
 
-        return if (equallyGood == 1) best else null
+        // Token fallback: e.g. "Copy code" matches "Copy" button when label differs slightly
+        val tokens = query.lowercase().split(Regex("\\s+")).filter { it.length >= 3 }
+        if (tokens.isNotEmpty()) {
+            val tokenMatches = nodes.filter { n ->
+                val combined = "${n.text} ${n.contentDescription}".lowercase()
+                tokens.all { combined.contains(it) }
+            }
+            if (tokenMatches.isNotEmpty()) {
+                return tokenMatches.maxByOrNull { scoreNode(it, query) }
+            }
+        }
+
+        return null
+    }
+
+    private fun scoreNode(n: UiNode, query: String): Int {
+        val labelLen = n.text.ifEmpty { n.contentDescription }.length
+        val closeness = (100 - kotlin.math.abs(labelLen - query.length)).coerceAtLeast(0)
+        return (if (n.clickable) 200 else 0) +
+            (if (n.nodeInfo.isEnabled) 80 else 0) +
+            (if (n.editable) 40 else 0) +
+            (if (n.bounds.width() > 0 && n.bounds.height() > 0) 20 else 0) +
+            closeness
     }
 }

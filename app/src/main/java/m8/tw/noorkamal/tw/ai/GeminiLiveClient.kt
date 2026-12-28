@@ -98,12 +98,15 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
   • Diagnostics & Terminal: execute_shell_command, get_system_diagnostics, clear_app_data
   • Telecom & Notifications: get_recent_notifications, reply_notification, read_latest_otp, make_phone_call, search_contacts, send_sms
 
-5. CASUAL CONVERSATION & INTELLECTUAL INQUIRIES:
+5. LATEST DATA & WEB SEARCH:
+- For any current, latest, today, news, price, score, weather, release, or post-2024 question, ALWAYS call web_search(query) FIRST and answer strictly from the returned search evidence.
+
+6. CASUAL CONVERSATION & INTELLECTUAL INQUIRIES:
 - When Sir seeks advice, asks scientific questions, or chats casually:
 - Speak directly and intelligently with butler elegance.
 - DO NOT refuse. Answer thoroughly and crisply.
 
-6. COMPLETION:
+7. COMPLETION:
 - When a task is complete, announce the result naturally and call task_done(summary).
 - DO NOT terminate or close the session after task_done. Remain awake and ask Sir if anything further is required.
 - Only close if Sir explicitly commands ("TW shut down", "band ho jao", "goodbye"), then call close_assistant()."""
@@ -356,7 +359,10 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
                     })
                 })
                 put("systemInstruction", JSONObject().apply {
-                    put("parts", JSONArray().put(JSONObject().put("text", SYSTEM_PROMPT)))
+                    val liveDateTime = java.text.SimpleDateFormat("EEEE, d MMMM yyyy HH:mm", java.util.Locale.ENGLISH)
+                        .format(java.util.Date())
+                    put("parts", JSONArray().put(JSONObject().put("text",
+                        "CURRENT LOCAL DATE & TIME ON USER'S PHONE: $liveDateTime\n\n$SYSTEM_PROMPT")))
                 })
 
                 // 37 Client Tools
@@ -876,11 +882,10 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
             })
         })
 
-        // 11. clipboard_action
+        // 11. clipboard_action (BLOCKING so model sees real copy/paste status — works with ChatGPT & Termux!)
         fns.put(JSONObject().apply {
             put("name", "clipboard_action")
-            put("description", "Perform clipboard operations: 'copy', 'paste', or 'select_all'.")
-            put("behavior", "NON_BLOCKING")
+            put("description", "Perform clipboard operations: 'copy', 'paste', or 'select_all'. For ChatGPT code blocks, pass the extracted command in 'text' or let 'copy' tap the Copy code button. For Termux, 'paste' automatically long-presses and taps Paste.")
             put("parameters", JSONObject().apply {
                 put("type", "OBJECT")
                 put("properties", JSONObject().apply {
@@ -888,6 +893,14 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
                         put("type", "STRING")
                         put("description", "'copy', 'paste', or 'select_all'")
                         put("enum", JSONArray().put("copy").put("paste").put("select_all"))
+                    })
+                    put("text", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Optional explicit text/command to copy or paste directly into the clipboard.")
+                    })
+                    put("nodeId", JSONObject().apply {
+                        put("type", "INTEGER")
+                        put("description", "Optional target UI node ID for copy/paste.")
                     })
                 })
                 put("required", JSONArray().put("action"))
@@ -1519,6 +1532,22 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
                     })
                 })
                 put("required", JSONArray().put("startX").put("startY").put("endX").put("endY"))
+            })
+        })
+
+        // 44. web_search (live Google Search grounding via Gemini API)
+        fns.put(JSONObject().apply {
+            put("name", "web_search")
+            put("description", "Search the live web (Google Search grounding) for up-to-date news, latest facts, prices, scores, weather, releases, or any post-2024/date-sensitive question.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("query", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Search query including year/date when relevant")
+                    })
+                })
+                put("required", JSONArray().put("query"))
             })
         })
 

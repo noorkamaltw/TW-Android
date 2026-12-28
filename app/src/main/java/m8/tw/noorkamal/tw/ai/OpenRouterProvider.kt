@@ -14,7 +14,7 @@ class OpenRouterProvider : LlmProvider {
     override val id = "openrouter"
     override val displayName = "OpenRouter"
     override val baseUrl = "https://openrouter.ai/api/v1"
-    override val defaultModel = "google/gemini-2.0-flash-exp:free"
+    override val defaultModel = "google/gemini-2.5-flash:free"
     override val defaultFallbackModel = "meta-llama/llama-3.3-70b-instruct:free"
 
     override fun extraHeaders(): Map<String, String> = mapOf(

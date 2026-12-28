@@ -66,18 +66,50 @@ class AutoAgentService : AccessibilityService() {
 
     fun getRootNode(): AccessibilityNodeInfo? {
         return try {
-            rootInActiveWindow
+            val active = rootInActiveWindow
+            if (active != null && active.childCount > 0) return active
+
+            // Fallback: check interactive windows (dialogs, popups, overlays, Termux/WebView)
+            val allWindows = windows
+            if (!allWindows.isNullOrEmpty()) {
+                val focused = allWindows.firstOrNull { it.isFocused && it.root != null }?.root
+                if (focused != null) return focused
+                val activeApp = allWindows
+                    .filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
+                    .maxByOrNull { it.layer }
+                    ?.root
+                if (activeApp != null) return activeApp
+            }
+            active
         } catch (e: Exception) {
             Log.e(TAG, "Failed to get root node", e)
             null
         }
     }
 
+    /** Returns roots for all visible application/system windows (helps click dialog buttons & overlays). */
+    fun getAllWindowRoots(): List<AccessibilityNodeInfo> {
+        val result = mutableListOf<AccessibilityNodeInfo>()
+        try {
+            rootInActiveWindow?.let { result.add(it) }
+            windows?.forEach { win ->
+                val r = win.root ?: return@forEach
+                if (result.none { it == r }) result.add(r)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "getAllWindowRoots failed: ${e.message}")
+        }
+        return result
+    }
+
+    fun getScreenWidth(): Int = screenWidth
+    fun getScreenHeight(): Int = screenHeight
+
     /**
      * Click a node using multiple strategies:
      * 1. Direct ACTION_CLICK
-     * 2. Walk up parents to find clickable ancestor
-     * 3. Gesture tap at node center coordinates (ultimate fallback)
+     * 2. Walk up parents (up to 8 levels) to find clickable ancestor
+     * 3. Verified gesture tap at node center coordinates (ultimate fallback)
      */
     fun clickNode(node: AccessibilityNodeInfo): Boolean {
         return try {
@@ -90,10 +122,10 @@ class AutoAgentService : AccessibilityService() {
                 }
             }
 
-            // Strategy 2: Walk up parents
+            // Strategy 2: Walk up parents (Compose / React Native / WebView often wrap clickable ancestor deeper)
             var parent = node.parent
             var depth = 0
-            while (parent != null && depth < 5) {
+            while (parent != null && depth < 8) {
                 if (parent.isClickable) {
                     val result = parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     if (result) {
@@ -105,7 +137,7 @@ class AutoAgentService : AccessibilityService() {
                 depth++
             }
 
-            // Strategy 3: Gesture tap at center of node bounds
+            // Strategy 3: Gesture tap at center of node bounds (waits for completion callback)
             val bounds = Rect()
             node.getBoundsInScreen(bounds)
             if (bounds.width() > 0 && bounds.height() > 0) {
@@ -262,7 +294,7 @@ class AutoAgentService : AccessibilityService() {
     }
 
     /**
-     * Tap at specific screen coordinates.
+     * Tap at specific screen coordinates and await gesture completion (when not on main thread).
      */
     fun tapAt(x: Float, y: Float): Boolean {
         val safeX = x.coerceIn(1f, screenWidth.toFloat() - 1)
@@ -272,27 +304,68 @@ class AutoAgentService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0, 100))
             .build()
 
-        return dispatchGesture(gesture, object : GestureResultCallback() {
+        val canWait = android.os.Looper.myLooper() != android.os.Looper.getMainLooper()
+        val latch = if (canWait) java.util.concurrent.CountDownLatch(1) else null
+        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
+                completed.set(true)
                 Log.d(TAG, "Tap completed at ($safeX, $safeY)")
+                latch?.countDown()
             }
 
             override fun onCancelled(gestureDescription: GestureDescription?) {
                 Log.w(TAG, "Tap cancelled at ($safeX, $safeY)")
+                latch?.countDown()
             }
         }, null)
+
+        if (!dispatched) return false
+        if (latch != null) {
+            try {
+                latch.await(600, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            return completed.get()
+        }
+        return true
     }
 
     /**
-     * Long press at coordinates.
+     * Long press at coordinates and await completion when off main thread.
      */
-    fun longPressAt(x: Float, y: Float) {
+    fun longPressAt(x: Float, y: Float): Boolean {
         val safeX = x.coerceIn(1f, screenWidth.toFloat() - 1)
         val safeY = y.coerceIn(1f, screenHeight.toFloat() - 1)
         val path = Path().apply { moveTo(safeX, safeY) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 800))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 850))
             .build()
-        dispatchGesture(gesture, null, null)
+
+        val canWait = android.os.Looper.myLooper() != android.os.Looper.getMainLooper()
+        val latch = if (canWait) java.util.concurrent.CountDownLatch(1) else null
+        val completed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                completed.set(true)
+                latch?.countDown()
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                latch?.countDown()
+            }
+        }, null)
+        if (!dispatched) return false
+        if (latch != null) {
+            try {
+                latch.await(1500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            return completed.get()
+        }
+        return true
     }
 }
