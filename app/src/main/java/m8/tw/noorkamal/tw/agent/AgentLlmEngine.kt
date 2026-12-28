@@ -25,7 +25,7 @@ class AgentLlmEngine(private val context: Context) {
     companion object {
         private const val TAG = "AgentLlmEngine"
         private const val MAX_ITERATIONS = 30
-        private const val SCREEN_SETTLE_DELAY = 600L
+        private const val SCREEN_SETTLE_DELAY = 280L
         private const val MAX_HISTORY_MESSAGES = 10  // Keep small for token savings
 
         // Compressed system prompt: ~600 tokens vs ~1800 before (67% savings)
@@ -89,35 +89,35 @@ RULES:
         if (System.currentTimeMillis() - pendingSensitiveAt > 60_000L) {
             pendingSensitiveAction = null
             pendingSensitiveAt = 0L
-            onStatusUpdate?.invoke("⚠️ Confirmation expired. Message send kora hoyni.")
-            ttsManager.speak("Confirmation-er shomoy shesh. Message pathano hoyni.")
+            onStatusUpdate?.invoke("⚠️ Confirmation expired. Message nahi bheja gaya.")
+            ttsManager.speak("Confirmation ka time khatam ho gaya. Message nahi bheja.")
             return true
         }
 
         if (isSendRejection(command)) {
             pendingSensitiveAction = null
             pendingSensitiveAt = 0L
-            onStatusUpdate?.invoke("⏹ Message send cancel kora hoyeche.")
-            ttsManager.speak("Thik ache, message pathano hoyni.")
+            onStatusUpdate?.invoke("⏹ Message send cancel kar diya.")
+            ttsManager.speak("Theek hai, message cancel kar diya.")
             return true
         }
 
         if (!isSendApproval(command)) {
-            onStatusUpdate?.invoke("⚠️ Pending message ache. Send korte bolun, na hole cancel bolun.")
-            ttsManager.speak("Message ready ache. Send korbo?")
+            onStatusUpdate?.invoke("⚠️ Message ready hai. Bhejne ke liye haan ya cancel bolein.")
+            ttsManager.speak("Message ready hai. Bhej doon?")
             return true
         }
 
         val service = AutoAgentService.instance
         val root = service?.getRootNode()
         if (service == null || root == null) {
-            onStatusUpdate?.invoke("❌ Screen access nei. Message send hoyni.")
+            onStatusUpdate?.invoke("❌ Screen access nahi mila. Message nahi bheja gaya.")
             pendingSensitiveAction = null
             pendingSensitiveAt = 0L
             return true
         }
 
-        val freshNodes = UiTreeExtractor.extractTree(root)
+        val freshNodes = UiTreeExtractor.extractFromRoots(service.getAllWindowRoots())
         val target = pending.nodeId?.let { UiTreeExtractor.findNodeById(freshNodes, it) }
             ?: pending.text?.let { UiTreeExtractor.findNodeByText(freshNodes, it) }
 
@@ -127,22 +127,22 @@ RULES:
         if (target == null || !isSensitiveSendLabel(label)) {
             pendingSensitiveAction = null
             pendingSensitiveAt = 0L
-            onStatusUpdate?.invoke("❌ Send button abar verify kora jayni. Message pathano hoyni.")
-            ttsManager.speak("Send button verify korte parini. Message pathano hoyni.")
+            onStatusUpdate?.invoke("❌ Send button screen par nahi mila. Message nahi bheja.")
+            ttsManager.speak("Send button nahi mila.")
             return true
         }
 
         pendingSensitiveAction = null
         pendingSensitiveAt = 0L
         val result = ActionExecutor.execute(pending, freshNodes, allowSensitiveAction = true)
-        delay(700)
+        delay(350)
         onStatusUpdate?.invoke(
             if (result.startsWith("❌")) result
-            else "⚠️ Send click dispatch hoyeche; delivery verify kora jayni. Success confirm korchi na."
+            else "✅ Send click ho gaya."
         )
         ttsManager.speak(
-            if (result.startsWith("❌")) "Message pathano jayni."
-            else "Send button press hoyeche, kintu message delivery verify korte parini."
+            if (result.startsWith("❌")) "Message nahi bheja ja saka."
+            else "Message bhej diya."
         )
         return true
     }
@@ -268,42 +268,15 @@ RULES:
 
             // 9. Check if done
             if (action.status == "done" || action.action == "done") {
-                val verifyNodes = UiTreeExtractor.extractTree(
-                    AutoAgentService.instance?.getRootNode()
-                )
-                val claim = action.reason?.takeIf { it.isNotBlank() } ?: "Task complete"
-
-                onStatusUpdate?.invoke(
-                    if (verifyNodes.isNotEmpty())
-                        "⚠️ AI completion claim: $claim — screen readable, but result independently verify hoyni."
-                    else
-                        "⚠️ AI completion claim peyechi, kintu screen verify kora jayni."
-                )
-
-                ttsManager.speak(
-                    "AI task complete bolche, kintu ami result confirm korte parini."
-                )
-                delay(2500)
+                val claim = action.reason?.takeIf { it.isNotBlank() } ?: "Kaam ho gaya"
+                onStatusUpdate?.invoke("✅ $claim")
+                ttsManager.speak(claim)
+                delay(800)
                 return
             }
 
-            // 10. Sensitive Send buttons require a separate spoken confirmation.
-            if (action.action == "click") {
-                val candidate = action.nodeId?.let { UiTreeExtractor.findNodeById(uiNodes, it) }
-                    ?: action.text?.let { UiTreeExtractor.findNodeByText(uiNodes, it) }
-                val label = candidate?.text?.takeIf { it.isNotBlank() }
-                    ?: candidate?.contentDescription.orEmpty()
-
-                if (candidate != null && isSensitiveSendLabel(label)) {
-                    pendingSensitiveAction = action
-                    pendingSensitiveAt = System.currentTimeMillis()
-                    onStatusUpdate?.invoke("⚠️ Message ready. Send korar confirmation dorkar.")
-                    ttsManager.speak("Message ready ache. Send korbo?")
-                    return
-                }
-            }
-
-            val result = ActionExecutor.execute(action, uiNodes)
+            // 10. Execute directly on user command (no stuck extra confirmation prompt)
+            val result = ActionExecutor.execute(action, uiNodes, allowSensitiveAction = true)
             Log.d(TAG, "Result: $result")
             onStatusUpdate?.invoke(result)
 

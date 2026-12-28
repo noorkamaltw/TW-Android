@@ -87,23 +87,27 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
             .replace(Regex("[.!?,]+"), "")
             .replace(Regex("\\s+"), " ")
 
-    private fun isExplicitApproval(text: String): Boolean =
-        normalizeConfirmationText(text) in setOf(
-            "yes", "yes confirm", "confirm", "confirmed", "proceed",
-            "haan", "han", "hanji", "haan karo", "han karo",
+    private fun isExplicitApproval(text: String): Boolean {
+        val n = normalizeConfirmationText(text)
+        return n in setOf(
+            "yes", "yes confirm", "yes send", "ok", "okay", "confirm", "confirmed", "proceed",
+            "haan", "han", "hanji", "haan karo", "han karo", "haan bhej do", "bhej do", "bhejo",
             "kar do", "ji haan", "हाँ", "हां", "हाँ करो"
-        )
+        ) || n.startsWith("haan ") || n.startsWith("yes ") || n.contains("confirm")
+    }
 
-    private fun isExplicitRejection(text: String): Boolean =
-        normalizeConfirmationText(text) in setOf(
+    private fun isExplicitRejection(text: String): Boolean {
+        val n = normalizeConfirmationText(text)
+        return n in setOf(
             "no", "no cancel", "cancel", "stop", "nahi", "nahin",
-            "mat karo", "cancel karo", "না", "করো না"
-        )
+            "mat karo", "cancel karo", "mat bhejo", "না", "করো না"
+        ) || n.startsWith("nahi ") || n.startsWith("no ")
+    }
 
     private fun isDangerousAction(name: String, args: JSONObject): Boolean {
+        // User requested direct calls & messages without extra TW confirmation loops.
+        // Keep destructive system/power/storage actions gated for safety.
         return when (name) {
-            "send_sms", "reply_notification",
-            "send_message", "send_whatsapp_message", "make_call" -> true
             "clear_app_data" -> true
             "device_power_control" -> {
                 val action = args.optString("action", "lock").lowercase()
@@ -111,7 +115,6 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
             }
             "execute_shell_command" -> {
                 val cmd = args.optString("command", "").lowercase()
-                // Only gate strictly catastrophic commands that can format or erase storage
                 cmd.contains("rm -rf /") || cmd.contains("rm -rf *") || cmd.contains("mkfs") ||
                 cmd.contains("format ") || cmd.contains("wipe ") || cmd.contains("dd if=")
             }
@@ -915,8 +918,18 @@ AUTONOMOUS OPERATING DIRECTIVES:
                 TelecomBridge.makePhoneCall(context, target)
             }
             "make_whatsapp_call" -> {
+                val targetApp = args.optString("app").ifBlank { "whatsapp" }
                 TelecomBridge.makeMessagingAppCall(
-                    context, "whatsapp", args.optString("contact_or_number")
+                    context, targetApp, args.optString("contact_or_number")
+                )
+            }
+            "send_whatsapp_message" -> {
+                val targetApp = args.optString("app").ifBlank { "whatsapp" }
+                TelecomBridge.sendWhatsAppMessage(
+                    context,
+                    args.optString("contact_or_number"),
+                    args.optString("message"),
+                    targetApp
                 )
             }
             "make_imo_call" -> {
@@ -1146,7 +1159,7 @@ AUTONOMOUS OPERATING DIRECTIVES:
 
         val scheduling = when {
             executionResult.startsWith("❌") -> "INTERRUPT" // Alert model immediately on failures
-            call.name in setOf("web_search", "clipboard_action", "analyze_current_screen", "inspect_real_world", "get_system_diagnostics", "read_latest_otp", "get_recent_notifications", "search_contacts", "read_file", "list_directory", "manage_web_server") -> "INTERRUPT"
+            call.name in setOf("web_search", "clipboard_action", "send_whatsapp_message", "make_whatsapp_call", "make_imo_call", "send_sms", "reply_notification", "analyze_current_screen", "inspect_real_world", "get_system_diagnostics", "read_latest_otp", "get_recent_notifications", "search_contacts", "read_file", "list_directory", "manage_web_server") -> "INTERRUPT"
             else -> "WHEN_IDLE"
         }
 
@@ -1182,7 +1195,8 @@ AUTONOMOUS OPERATING DIRECTIVES:
             "reply_notification" -> "${args.optString("target")} ko reply bhej raha hoon, Sir"
             "read_latest_otp" -> "Latest OTP check kar raha hoon, Sir"
             "make_phone_call" -> "${args.optString("contact_or_number")} ko call mila raha hoon, Sir"
-            "make_whatsapp_call" -> "WhatsApp par ${args.optString("contact_or_number")} ko voice call kar raha hoon, Sir"
+            "make_whatsapp_call" -> "WhatsApp par ${args.optString("contact_or_number")} ko call mila raha hoon, Sir"
+            "send_whatsapp_message" -> "WhatsApp par ${args.optString("contact_or_number")} ko message bhej raha hoon, Sir"
             "make_imo_call" -> "IMO par ${args.optString("contact_or_number")} ko voice call kar raha hoon, Sir"
             "search_contacts" -> "Contacts search kar raha hoon, Sir"
             "send_sms" -> "${args.optString("contact_or_number")} ko SMS bhej raha hoon, Sir"

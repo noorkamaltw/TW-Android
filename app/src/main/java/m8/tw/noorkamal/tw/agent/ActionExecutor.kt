@@ -102,7 +102,7 @@ object ActionExecutor {
     fun execute(
         action: AgentAction,
         nodes: List<UiTreeExtractor.UiNode>,
-        allowSensitiveAction: Boolean = false
+        allowSensitiveAction: Boolean = true
     ): String {
         val service = AutoAgentService.instance
             ?: return "❌ Accessibility service nahi chal rahi"
@@ -458,16 +458,29 @@ object ActionExecutor {
         if (query.isBlank()) return "❌ App name khali hai"
 
         val candidates = when (query) {
-            "whatsappbusiness", "businesswhatsapp" ->
+            "whatsappbusiness", "businesswhatsapp", "wabusiness", "w4b" ->
                 activities.filter { it.activityInfo.packageName == "com.whatsapp.w4b" }
-            "whatsapp" ->
+                    .ifEmpty { activities.filter { it.activityInfo.packageName == "com.whatsapp" } }
+            "whatsapp", "wa", "watsapp" ->
                 activities.filter { it.activityInfo.packageName == "com.whatsapp" }
+                    .ifEmpty { activities.filter { it.activityInfo.packageName == "com.whatsapp.w4b" } }
+            "youtube", "yt" ->
+                activities.filter { it.activityInfo.packageName.contains("youtube", true) }
+            "telegram", "tg" ->
+                activities.filter { it.activityInfo.packageName.contains("telegram", true) }
+            "insta", "ig" ->
+                activities.filter { it.activityInfo.packageName.contains("instagram", true) }
             else -> {
                 val exact = activities.filter { info ->
                     normalize(info.loadLabel(pm).toString()) == query ||
                     normalize(info.activityInfo.packageName) == query
                 }
-                exact
+                exact.ifEmpty {
+                    activities.filter { info ->
+                        val lbl = normalize(info.loadLabel(pm).toString())
+                        lbl.contains(query) || info.activityInfo.packageName.lowercase().contains(query)
+                    }
+                }
             }
         }.distinctBy { it.activityInfo.packageName }
 

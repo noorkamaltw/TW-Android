@@ -96,7 +96,7 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
   • Hardware Controls: toggle_flashlight, toggle_hotspot, set_volume, toggle_dnd, toggle_auto_rotate, media_control, device_power_control, lock_phone, set_brightness
   • Radio & Connectivity: toggle_wifi, toggle_bluetooth, toggle_mobile_data
   • Diagnostics & Terminal: execute_shell_command, get_system_diagnostics, clear_app_data
-  • Telecom & Notifications: get_recent_notifications, reply_notification, read_latest_otp, make_phone_call, search_contacts, send_sms
+  • Telecom & Notifications: get_recent_notifications, reply_notification, read_latest_otp, make_phone_call, make_whatsapp_call (supports WhatsApp & WhatsApp Business), make_imo_call, send_whatsapp_message, search_contacts, send_sms
 
 5. LATEST DATA & WEB SEARCH:
 - For any current, latest, today, news, price, score, weather, release, or post-2024 question, ALWAYS call web_search(query) FIRST and answer strictly from the returned search evidence.
@@ -1142,30 +1142,60 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
             })
         })
 
-        // Third-party voice calls (approval-free; messages remain gated)
+        // Third-party voice calls (supports WhatsApp, WhatsApp Business & IMO directly)
         for (appTool in listOf("make_whatsapp_call", "make_imo_call")) {
             fns.put(JSONObject().apply {
                 put("name", appTool)
-                put("description", "Start a voice call using the corresponding installed app. Use a contact name or phone number. This tool is only for voice calls, never messages.")
-                put("behavior", "NON_BLOCKING")
+                put("description", "Start a voice call immediately using the installed app (supports WhatsApp and WhatsApp Business). Pass contact name or phone number.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("contact_or_number", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Exact contact name or phone number")
+                            put("description", "Contact name or phone number")
                         })
+                        if (appTool == "make_whatsapp_call") {
+                            put("app", JSONObject().apply {
+                                put("type", "STRING")
+                                put("description", "Target WhatsApp app: 'whatsapp' or 'whatsapp_business'")
+                                put("enum", JSONArray().put("whatsapp").put("whatsapp_business"))
+                            })
+                        }
                     })
                     put("required", JSONArray().put("contact_or_number"))
                 })
             })
         }
 
-        // 27. send_sms (Sensitive: gated by Security Confirmation)
+        // Direct WhatsApp / WhatsApp Business message tool
+        fns.put(JSONObject().apply {
+            put("name", "send_whatsapp_message")
+            put("description", "Send a direct message on WhatsApp or WhatsApp Business to a contact name or phone number immediately.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("contact_or_number", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Contact name or phone number")
+                    })
+                    put("message", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Message text to send")
+                    })
+                    put("app", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Target app: 'whatsapp' or 'whatsapp_business'")
+                        put("enum", JSONArray().put("whatsapp").put("whatsapp_business"))
+                    })
+                })
+                put("required", JSONArray().put("contact_or_number").put("message"))
+            })
+        })
+
+        // 27. send_sms (direct execution on user's command)
         fns.put(JSONObject().apply {
             put("name", "send_sms")
-            put("description", "Send an SMS text message to a contact name or phone number.")
-            put("behavior", "NON_BLOCKING")
+            put("description", "Send an SMS text message to a contact name or phone number immediately.")
             put("parameters", JSONObject().apply {
                 put("type", "OBJECT")
                 put("properties", JSONObject().apply {
@@ -1176,10 +1206,6 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
                     put("message", JSONObject().apply {
                         put("type", "STRING")
                         put("description", "SMS body text to send")
-                    })
-                    put("user_confirmed", JSONObject().apply {
-                        put("type", "BOOLEAN")
-                        put("description", "Set to true ONLY after Sir has verbally confirmed sending this SMS")
                     })
                 })
                 put("required", JSONArray().put("contact_or_number").put("message"))

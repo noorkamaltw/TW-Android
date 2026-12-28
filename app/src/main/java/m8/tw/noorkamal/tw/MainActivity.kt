@@ -6,11 +6,16 @@ import m8.tw.noorkamal.tw.ui.ChatPage
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -52,12 +57,41 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    private val startupPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { /* Permissions applied; user can proceed immediately without digging into Settings. */ }
+
+    private fun requestMissingRuntimePermissions() {
+        val needed = buildList {
+            listOf(
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.CAMERA,
+                Manifest.permission.CALL_PHONE,
+                Manifest.permission.READ_CONTACTS,
+                Manifest.permission.SEND_SMS
+            ).forEach { perm ->
+                if (ContextCompat.checkSelfPermission(this@MainActivity, perm) != PackageManager.PERMISSION_GRANTED) {
+                    add(perm)
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (needed.isNotEmpty()) {
+            startupPermissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         TaskScheduler.reschedulePending(this)
 
         // Initialize Shizuku ADB & Root Shell Bridge
         ShizukuBridge.init()
+        requestMissingRuntimePermissions()
 
         enableEdgeToEdge()
         setContent {

@@ -176,12 +176,38 @@ class TWNotificationListenerService : NotificationListenerService() {
         val n = sbn.notification ?: return
         val extras = n.extras ?: return
 
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-            ?: ""
+        // Skip Android group summary notifications ("3 new messages from 2 chats")
+        if ((n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if (sbn.packageName == packageName) return
+
+        var title = ""
+        var text = ""
+
+        // Prefer MessagingStyle EXTRA_MESSAGES (used by WhatsApp, WhatsApp Business, Telegram, IMO, SMS)
+        val msgArr = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        if (msgArr != null && msgArr.isNotEmpty()) {
+            val last = msgArr.last()
+            if (last is Bundle) {
+                text = last.getCharSequence("text")?.toString()?.trim().orEmpty()
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                    val person = last.getParcelable("sender_person") as? android.app.Person
+                    if (person?.name != null) title = person.name.toString().trim()
+                }
+                if (title.isBlank()) title = last.getCharSequence("sender")?.toString()?.trim().orEmpty()
+            }
+        }
+
+        if (title.isBlank()) {
+            title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+        }
+        if (text.isBlank()) {
+            text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim()
+                ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim()
+                ?: ""
+        }
 
         if (title.isBlank() && text.isBlank()) return
+        if (text.equals("Checking for new messages", ignoreCase = true)) return
 
         val appName = try {
             val appInfo = packageManager.getApplicationInfo(sbn.packageName, 0)
