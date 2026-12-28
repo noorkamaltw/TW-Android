@@ -435,6 +435,15 @@ class ConversationHistoryStore(context: Context) {
         }
     }
 
+    fun clearAllTasks() {
+        try {
+            dbHelper.writableDatabase.delete(TABLE_TASKS, null, null)
+            Log.d(TAG, "All tasks cleared")
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to clear tasks", e)
+        }
+    }
+
     /**
      * Clear all conversation history.
      */

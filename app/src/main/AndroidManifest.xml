@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     
     <!-- Iron Man Phone Control & Automation Permissions -->
     <uses-permission android:name="android.permission.CALL_PHONE" />
@@ -136,6 +139,16 @@
                 android:resource="@xml/device_admin_policies" />
             <intent-filter>
                 <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Exact Scheduled Task Alarm & Boot Receiver -->
+        <receiver
+            android:name=".task.ScheduledTaskReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="m8.tw.noorkamal.tw.ACTION_RUN_SCHEDULED_TASK" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 

@@ -1,5 +1,6 @@
 package m8.tw.noorkamal.tw.ui
 
+import m8.tw.noorkamal.tw.task.NaturalTaskParser
 import m8.tw.noorkamal.tw.task.TaskScheduler
 
 import android.speech.tts.UtteranceProgressListener
@@ -91,11 +92,12 @@ fun ChatPage(onBack: () -> Unit) {
     var sending by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var selectedMode by remember { mutableStateOf("CHAT") }
-    var taskDate by remember { mutableStateOf("") }
-    var taskTime by remember { mutableStateOf("") }
-    var taskPlatform by remember { mutableStateOf("Select platform") }
-    var taskDetails by remember { mutableStateOf("") }
+    var smartTaskInput by remember { mutableStateOf("") }
+    var taskPlatform by remember { mutableStateOf("Auto") }
+    var forcedScheduleAt by remember { mutableStateOf<Long?>(null) }
     var platformMenuExpanded by remember { mutableStateOf(false) }
+    var taskList by remember { mutableStateOf(listOf<ConversationHistoryStore.TaskEntry>()) }
+    var tasksRefreshKey by remember { mutableStateOf(0) }
 
     var speakingMessageId by remember { mutableStateOf<String?>(null) }
     var speechReady by remember { mutableStateOf(false) }
@@ -135,6 +137,12 @@ fun ChatPage(onBack: () -> Unit) {
 
     LaunchedEffect(Unit) {
         sessions = withContext(Dispatchers.IO) { store.getChatSessions() }
+    }
+
+    LaunchedEffect(selectedMode, tasksRefreshKey) {
+        if (selectedMode == "TASK") {
+            taskList = withContext(Dispatchers.IO) { store.getTasks() }
+        }
     }
 
     Column(
@@ -201,184 +209,333 @@ fun ChatPage(onBack: () -> Unit) {
         }
 
         if (selectedMode == "TASK") {
+            val preview = remember(smartTaskInput, taskPlatform, forcedScheduleAt) {
+                if (smartTaskInput.isBlank()) null
+                else NaturalTaskParser.parse(smartTaskInput, taskPlatform, forcedScheduleAt)
+            }
+
             Column(
                 Modifier.weight(1f).fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(18.dp),
+                    .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    "TASK SETUP",
-                    color = cyan,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "Leave Date and Time empty to start immediately.",
-                    color = Color.LightGray,
-                    fontSize = 12.sp
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "SMART AUTO TASK",
+                            color = cyan,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            "Hindi / Hinglish / English me seedha likho — TW khud time aur action samjhega.",
+                            color = Color.LightGray,
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    if (taskList.isNotEmpty()) {
+                        TextButton(onClick = {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { TaskScheduler.clearAll(context) }
+                                tasksRefreshKey++
+                                status = "Purane saare tasks clear ho gaye."
+                            }
+                        }) {
+                            Text("CLEAR ALL", color = Color(0xFFFF7A7A), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // Natural language smart input box
+                OutlinedTextField(
+                    value = smartTaskInput,
+                    onValueChange = { smartTaskInput = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
+                    label = { Text("Task likho (e.g. suba 6 baje brother ko msg hi lekar send kar dena)") },
+                    placeholder = {
+                        Text("Examples:\n• suba 6 baje brother ko msg hi lekar send kar dena\n• 10 min baad Rahul ko call lagao\n• kal 9 am Papa ko SMS: good morning")
+                    },
+                    minLines = 3
                 )
 
+                // Quick time preset chips
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "Auto Time" to null,
+                        "+1 min" to 1L,
+                        "+10 min" to 10L,
+                        "+30 min" to 30L,
+                        "6:00 AM" to -6L,
+                        "9:00 AM" to -9L
+                    ).forEach { (chipLabel, code) ->
+                        val isSelected = when (code) {
+                            null -> forcedScheduleAt == null
+                            else -> forcedScheduleAt != null && NaturalTaskParser.formatSchedule(forcedScheduleAt).third.contains(
+                                when (code) {
+                                    -6L -> "06:00 AM"
+                                    -9L -> "09:00 AM"
+                                    else -> "___"
+                                }
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                forcedScheduleAt = when (code) {
+                                    null -> null
+                                    -6L, -9L -> {
+                                        val hr = if (code == -6L) 6 else 9
+                                        java.util.Calendar.getInstance().apply {
+                                            set(java.util.Calendar.HOUR_OF_DAY, hr)
+                                            set(java.util.Calendar.MINUTE, 0)
+                                            set(java.util.Calendar.SECOND, 0)
+                                            set(java.util.Calendar.MILLISECOND, 0)
+                                            if (timeInMillis <= System.currentTimeMillis()) {
+                                                add(java.util.Calendar.DAY_OF_YEAR, 1)
+                                            }
+                                        }.timeInMillis
+                                    }
+                                    else -> System.currentTimeMillis() + code * 60_000L
+                                }
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isSelected) cyan.copy(alpha = 0.2f) else Color.Transparent
+                            )
+                        ) {
+                            Text(chipLabel, color = if (isSelected) cyan else Color.LightGray, fontSize = 11.5.sp)
+                        }
+                    }
+                }
+
+                // Platform override selector
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Platform:", color = Color.LightGray, fontSize = 12.5.sp)
+                    Box(Modifier.weight(1f)) {
+                        OutlinedButton(
+                            onClick = { platformMenuExpanded = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(taskPlatform, color = Color.White, fontSize = 12.5.sp)
+                        }
+                        DropdownMenu(
+                            expanded = platformMenuExpanded,
+                            onDismissRequest = { platformMenuExpanded = false }
+                        ) {
+                            listOf("Auto", "WhatsApp", "WhatsApp Business", "SMS", "Phone", "IMO").forEach { p ->
+                                DropdownMenuItem(
+                                    text = { Text(p) },
+                                    onClick = {
+                                        taskPlatform = p
+                                        platformMenuExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Live parsed preview card
+                if (preview != null) {
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .background(panel, RoundedCornerShape(12.dp))
+                            .border(1.dp, cyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text("AUTO-DETECTED PLAN", color = cyan, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        Text(preview.summary, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Time: ${preview.humanTime}  •  Mode: Direct Auto-Run (bina extra popup)",
+                            color = Color(0xFF7FFFD4),
+                            fontSize = 11.5.sp
+                        )
+                    }
+                }
+
+                // Save & Schedule / Run Now buttons
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    OutlinedTextField(
-                        value = taskDate,
-                        onValueChange = { taskDate = it },
+                    Button(
+                        onClick = {
+                            if (smartTaskInput.isBlank()) {
+                                status = "Pehle task likho (jaise: suba 6 baje brother ko msg hi send kar dena)."
+                                return@Button
+                            }
+                            val parsed = NaturalTaskParser.parse(smartTaskInput, taskPlatform, forcedScheduleAt)
+                            scope.launch {
+                                val taskId = withContext(Dispatchers.IO) {
+                                    store.saveTask(
+                                        date = parsed.dateLabel,
+                                        time = parsed.timeLabel,
+                                        platform = parsed.platform,
+                                        details = parsed.encodeDetails(),
+                                        scheduledAt = parsed.scheduledAt
+                                    )
+                                }
+                                if (taskId != null) {
+                                    TaskScheduler.schedule(context, taskId, parsed.scheduledAt)
+                                    status = "Saved! ${parsed.summary} (${parsed.humanTime})"
+                                    smartTaskInput = ""
+                                    forcedScheduleAt = null
+                                    tasksRefreshKey++
+                                } else {
+                                    status = "Task save nahi ho paya."
+                                }
+                            }
+                        },
                         modifier = Modifier.weight(1f),
-                        label = { Text("Date") },
-                        placeholder = { Text("YYYY-MM-DD") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = taskTime,
-                        onValueChange = { taskTime = it },
-                        modifier = Modifier.weight(1f),
-                        label = { Text("Time") },
-                        placeholder = { Text("HH:MM") },
-                        singleLine = true
-                    )
-                }
+                        colors = ButtonDefaults.buttonColors(containerColor = cyan)
+                    ) {
+                        Text(
+                            if (preview?.scheduledAt != null) "AUTO SCHEDULE" else "SAVE & RUN",
+                            color = bg,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp
+                        )
+                    }
 
-                Box(Modifier.fillMaxWidth()) {
                     OutlinedButton(
-                        onClick = { platformMenuExpanded = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(taskPlatform, color = Color.White)
-                    }
-                    DropdownMenu(
-                        expanded = platformMenuExpanded,
-                        onDismissRequest = { platformMenuExpanded = false }
-                    ) {
-                        listOf(
-                            "WhatsApp",
-                            "WhatsApp Business",
-                            "Instagram",
-                            "Chrome",
-                            "YouTube",
-                            "Other"
-                        ).forEach { platform ->
-                            DropdownMenuItem(
-                                text = { Text(platform) },
-                                onClick = {
-                                    taskPlatform = platform
-                                    platformMenuExpanded = false
+                        onClick = {
+                            if (smartTaskInput.isBlank()) {
+                                status = "Pehle task likho."
+                                return@OutlinedButton
+                            }
+                            val parsed = NaturalTaskParser.parse(smartTaskInput, taskPlatform, null)
+                            scope.launch {
+                                val taskId = withContext(Dispatchers.IO) {
+                                    store.saveTask(
+                                        date = "",
+                                        time = "",
+                                        platform = parsed.platform,
+                                        details = parsed.encodeDetails(),
+                                        scheduledAt = null
+                                    )
                                 }
-                            )
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = taskDetails,
-                    onValueChange = { taskDetails = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp),
-                    label = { Text("Task Details") },
-                    placeholder = {
-                        Text("Describe exactly what TW should do...")
-                    },
-                    minLines = 4
-                )
-
-                Button(
-                    onClick = {
-                        when {
-                            taskDetails.isBlank() ->
-                                status = "Please enter Task Details."
-                            taskPlatform == "Select platform" ->
-                                status = "Please select a platform."
-                            taskDate.isNotBlank() || taskTime.isNotBlank() ->
-                                status = "Clear Date and Time to start immediately."
-                            else -> {
-                                scope.launch {
-                                    val taskId = withContext(Dispatchers.IO) {
-                                        store.saveTask(
-                                            date = "",
-                                            time = "",
-                                            platform = taskPlatform,
-                                            details = taskDetails.trim(),
-                                            scheduledAt = null
-                                        )
-                                    }
-                                    if (taskId != null) {
-                                        TaskScheduler.schedule(context, taskId, null)
-                                        status = "Task queued. ID: ${taskId.take(8)}"
-                                        taskDetails = ""
-                                    } else {
-                                        status = "Could not save task. Please try again."
-                                    }
+                                if (taskId != null) {
+                                    TaskScheduler.runNow(context, taskId)
+                                    status = "Abhi run ho raha hai: ${parsed.summary}"
+                                    smartTaskInput = ""
+                                    forcedScheduleAt = null
+                                    tasksRefreshKey++
                                 }
                             }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = cyan)
-                ) {
-                    Text("START NOW", color = bg)
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        when {
-                            taskDetails.isBlank() ->
-                                status = "Please enter Task Details."
-                            taskPlatform == "Select platform" ->
-                                status = "Please select a platform."
-                            taskDate.isBlank() || taskTime.isBlank() ->
-                                status = "Enter both Date and Time to schedule."
-                            else -> {
-                                val formatter = SimpleDateFormat(
-                                    "yyyy-MM-dd HH:mm",
-                                    Locale.US
-                                ).apply { isLenient = false }
-
-                                val scheduledAt = try {
-                                    val value = formatter.parse("$taskDate $taskTime")
-                                    if (value == null ||
-                                        formatter.format(value) != "$taskDate $taskTime"
-                                    ) null else value.time
-                                } catch (_: Exception) {
-                                    null
-                                }
-
-                                when {
-                                    scheduledAt == null ->
-                                        status = "Invalid date/time. Use YYYY-MM-DD and HH:MM."
-                                    scheduledAt <= System.currentTimeMillis() ->
-                                        status = "Scheduled time must be in the future."
-                                    else -> {
-                                        scope.launch {
-                                            val taskId = withContext(Dispatchers.IO) {
-                                                store.saveTask(
-                                                    date = taskDate,
-                                                    time = taskTime,
-                                                    platform = taskPlatform,
-                                                    details = taskDetails.trim(),
-                                                    scheduledAt = scheduledAt
-                                                )
-                                            }
-                                            if (taskId != null) {
-                                                TaskScheduler.schedule(context, taskId, scheduledAt)
-                                                status = "Scheduled task queued. ID: ${taskId.take(8)}"
-                                                taskDetails = ""
-                                            } else {
-                                                status = "Could not save scheduled task."
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("SCHEDULE TASK", color = cyan)
+                    ) {
+                        Text("RUN NOW", color = cyan, fontSize = 12.sp)
+                    }
                 }
 
                 if (status.isNotBlank()) {
-                    Text(status, color = Color(0xFFFFA6A6), fontSize = 12.sp)
+                    Text(
+                        status,
+                        color = if (status.startsWith("Saved") || status.startsWith("Abhi") || status.startsWith("Purane")) Color(0xFF7FFFD4) else Color(0xFFFFA6A6),
+                        fontSize = 12.sp
+                    )
+                }
+
+                // Helpful exact alarm / lockscreen note
+                Text(
+                    "Note: AlarmManager exact wake-up use hota hai. SMS & Phone Call bina unlock ke chal jate hain. WhatsApp/Business messages ke liye screen unlocked honi chahiye aur Battery Optimization 'Unrestricted' rakhein.",
+                    color = Color.Gray,
+                    fontSize = 10.5.sp
+                )
+
+                HorizontalDivider(color = panel)
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "SCHEDULED & RECENT TASKS (${taskList.size})",
+                        color = cyan,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { tasksRefreshKey++ }) {
+                        Text("↻ Refresh", color = Color.LightGray, fontSize = 11.5.sp)
+                    }
+                }
+
+                if (taskList.isEmpty()) {
+                    Text("Koi task saved nahi hai.", color = Color.Gray, fontSize = 12.5.sp)
+                } else {
+                    taskList.forEach { task ->
+                        val (type, target, msg) = NaturalTaskParser.ParsedTask.decodeDetails(task.details, task.platform)
+                        val title = when {
+                            target.isNotBlank() && msg.isNotBlank() -> "${task.platform} → $target: \"$msg\""
+                            target.isNotBlank() -> "${task.platform} ($type) → $target"
+                            else -> msg
+                        }
+                        val statusColor = when (task.status) {
+                            "COMPLETED" -> Color(0xFF22D3A6)
+                            "RUNNING" -> cyan
+                            "PENDING" -> Color(0xFFFFB830)
+                            "FAILED" -> Color(0xFFFF6B81)
+                            else -> Color.LightGray
+                        }
+                        val timeText = NaturalTaskParser.formatSchedule(task.scheduledAt).third
+
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .background(panel, RoundedCornerShape(10.dp))
+                                .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(task.status, color = statusColor, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text(timeText, color = Color.LightGray, fontSize = 10.5.sp)
+                            }
+                            Text(title, color = Color.White, fontSize = 12.5.sp)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TextButton(onClick = {
+                                    TaskScheduler.runNow(context, task.id)
+                                    status = "Task run start ho gaya..."
+                                    tasksRefreshKey++
+                                }) {
+                                    Text("RUN", color = cyan, fontSize = 11.sp)
+                                }
+                                if (task.status == "PENDING") {
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) { TaskScheduler.cancel(context, task.id) }
+                                            tasksRefreshKey++
+                                        }
+                                    }) {
+                                        Text("CANCEL", color = Color(0xFFFFB830), fontSize = 11.sp)
+                                    }
+                                }
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        withContext(Dispatchers.IO) { TaskScheduler.delete(context, task.id) }
+                                        tasksRefreshKey++
+                                    }
+                                }) {
+                                    Text("DELETE", color = Color(0xFFFF7A7A), fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
                 }
             }
         } else if (selectedMode == "CODING") {
