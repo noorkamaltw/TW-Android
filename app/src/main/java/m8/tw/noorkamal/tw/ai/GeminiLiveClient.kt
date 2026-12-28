@@ -1577,6 +1577,37 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
             })
         })
 
+        // 45. Incoming call controls + latest auto-draft reply sender
+        fns.put(JSONObject().apply {
+            put("name", "answer_incoming_call")
+            put("description", "Answer/accept the currently ringing incoming phone call when the user says uthao, answer, pick up, or receive.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject())
+            })
+        })
+        fns.put(JSONObject().apply {
+            put("name", "reject_incoming_call")
+            put("description", "Reject/cut/end the currently ringing incoming phone call when the user says cut, reject, decline, or kaat do.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject())
+            })
+        })
+        fns.put(JSONObject().apply {
+            put("name", "send_draft_reply")
+            put("description", "Send the latest auto-drafted notification reply (optionally with modified message text) when user approves sending it.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("message", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Optional customized message text; leave blank to send the auto-drafted reply.")
+                    })
+                })
+            })
+        })
+
         return JSONObject().apply {
             put("functionDeclarations", fns)
         }

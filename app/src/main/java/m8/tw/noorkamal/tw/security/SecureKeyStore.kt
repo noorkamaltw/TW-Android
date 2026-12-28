@@ -34,6 +34,10 @@ object SecureKeyStore {
     private const val KEY_REQUEST_DELAY_MS = "request_delay_ms"
     private const val KEY_WAKE_WORD_ENABLED = "wake_word_enabled"
     private const val KEY_SOUND_EFFECTS_ENABLED = "sound_effects_enabled"
+    private const val KEY_AUTO_READ_DRAFT = "auto_read_draft_enabled"
+    private const val KEY_CALL_ANNOUNCER = "incoming_call_announcer_enabled"
+    private const val KEY_SMS_LOCK_FALLBACK = "sms_lock_fallback_enabled"
+    private const val KEY_AUTO_RUN_ON_UNLOCK = "auto_run_on_unlock_enabled"
 
     private fun getEncryptedPrefs(context: Context) = try {
         val masterKey = MasterKey.Builder(context)
@@ -277,5 +281,33 @@ object SecureKeyStore {
 
     fun setSoundEffectsEnabled(context: Context, enabled: Boolean) {
         getEncryptedPrefs(context).edit().putBoolean(KEY_SOUND_EFFECTS_ENABLED, enabled).apply()
+    }
+
+    fun isAutoReadDraftEnabled(context: Context): Boolean =
+        getEncryptedPrefs(context).getBoolean(KEY_AUTO_READ_DRAFT, true)
+
+    fun setAutoReadDraftEnabled(context: Context, enabled: Boolean) {
+        getEncryptedPrefs(context).edit().putBoolean(KEY_AUTO_READ_DRAFT, enabled).apply()
+    }
+
+    fun isIncomingCallAnnouncerEnabled(context: Context): Boolean =
+        getEncryptedPrefs(context).getBoolean(KEY_CALL_ANNOUNCER, true)
+
+    fun setIncomingCallAnnouncerEnabled(context: Context, enabled: Boolean) {
+        getEncryptedPrefs(context).edit().putBoolean(KEY_CALL_ANNOUNCER, enabled).apply()
+    }
+
+    fun isSmsFallbackWhenLockedEnabled(context: Context): Boolean =
+        getEncryptedPrefs(context).getBoolean(KEY_SMS_LOCK_FALLBACK, true)
+
+    fun setSmsFallbackWhenLockedEnabled(context: Context, enabled: Boolean) {
+        getEncryptedPrefs(context).edit().putBoolean(KEY_SMS_LOCK_FALLBACK, enabled).apply()
+    }
+
+    fun isAutoRunOnUnlockEnabled(context: Context): Boolean =
+        getEncryptedPrefs(context).getBoolean(KEY_AUTO_RUN_ON_UNLOCK, true)
+
+    fun setAutoRunOnUnlockEnabled(context: Context, enabled: Boolean) {
+        getEncryptedPrefs(context).edit().putBoolean(KEY_AUTO_RUN_ON_UNLOCK, enabled).apply()
     }
 }

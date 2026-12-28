@@ -331,6 +331,9 @@ fun AgentSettingsScreen(
                 telecomPermissionLauncher.launch(
                     arrayOf(
                         Manifest.permission.CALL_PHONE,
+                        Manifest.permission.READ_PHONE_STATE,
+                        Manifest.permission.READ_CALL_LOG,
+                        Manifest.permission.ANSWER_PHONE_CALLS,
                         Manifest.permission.READ_CONTACTS,
                         Manifest.permission.SEND_SMS
                     )
@@ -345,6 +348,24 @@ fun AgentSettingsScreen(
                 isGranted = hasCameraPermission
             ) {
                 cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+
+            // 9. Official Android Extend Unlock / Smart Lock shortcut (hands-free morning tasks at home)
+            PermissionRow(
+                icon = Icons.Default.LockOpen,
+                title = "Extend Unlock (Smart Lock)",
+                subtitle = "Set Home/Trusted Device in Android Security so morning WhatsApp tasks run hands-free",
+                isGranted = false
+            ) {
+                try {
+                    context.startActivity(
+                        Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                } catch (_: Exception) {
+                    Toast.makeText(context, "Open Phone Settings → Security → Extend Unlock", Toast.LENGTH_LONG).show()
+                }
             }
 
             if (agentEnabled) {
@@ -506,6 +527,54 @@ fun AgentSettingsScreen(
                 if (enabled) {
                     SoundEffectsManager.playWakeSound()
                 }
+            }
+
+            var autoReadDraft by remember { mutableStateOf(SecureKeyStore.isAutoReadDraftEnabled(context)) }
+            SwitchRow(
+                icon = Icons.Default.NotificationsActive,
+                title = "Auto-Read Messages & Draft Reply",
+                subtitle = "Speak sender + message from WhatsApp/Business/Telegram/IMO/SMS and draft a reply",
+                checked = autoReadDraft,
+                iconColor = StarkCyan
+            ) { enabled ->
+                autoReadDraft = enabled
+                SecureKeyStore.setAutoReadDraftEnabled(context, enabled)
+            }
+
+            var callAnnouncer by remember { mutableStateOf(SecureKeyStore.isIncomingCallAnnouncerEnabled(context)) }
+            SwitchRow(
+                icon = Icons.Default.PhoneInTalk,
+                title = "Incoming Call Voice Assistant",
+                subtitle = "Announce caller name and ask to answer or cut (voice + notification buttons)",
+                checked = callAnnouncer,
+                iconColor = TWSuccess
+            ) { enabled ->
+                callAnnouncer = enabled
+                SecureKeyStore.setIncomingCallAnnouncerEnabled(context, enabled)
+            }
+
+            var smsFallback by remember { mutableStateOf(SecureKeyStore.isSmsFallbackWhenLockedEnabled(context)) }
+            SwitchRow(
+                icon = Icons.Default.Sms,
+                title = "SMS Auto-Fallback (When Locked)",
+                subtitle = "If phone is locked at scheduled WhatsApp task time, send SMS automatically",
+                checked = smsFallback,
+                iconColor = StarkGold
+            ) { enabled ->
+                smsFallback = enabled
+                SecureKeyStore.setSmsFallbackWhenLockedEnabled(context, enabled)
+            }
+
+            var runOnUnlock by remember { mutableStateOf(SecureKeyStore.isAutoRunOnUnlockEnabled(context)) }
+            SwitchRow(
+                icon = Icons.Default.LockOpen,
+                title = "Auto-Run Pending Tasks on Unlock",
+                subtitle = "Run waiting scheduled tasks automatically as soon as you unlock the phone",
+                checked = runOnUnlock,
+                iconColor = TWAccent
+            ) { enabled ->
+                runOnUnlock = enabled
+                SecureKeyStore.setAutoRunOnUnlockEnabled(context, enabled)
             }
 
             }

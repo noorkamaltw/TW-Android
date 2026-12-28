@@ -56,13 +56,31 @@ class ScheduledTaskReceiver : BroadcastReceiver() {
                 when (type) {
                     "sms" -> TelecomBridge.sendSms(context, target, message)
                     "call" -> TelecomBridge.makePhoneCall(context, target)
-                    "whatsapp_msg" -> {
-                        if (locked) "⚠️ Phone locked tha — screen unlock karke WhatsApp task RUN NOW dabayein ($target: $message)"
-                        else TelecomBridge.sendWhatsAppMessage(context, target, message, "whatsapp")
-                    }
-                    "wab_msg" -> {
-                        if (locked) "⚠️ Phone locked tha — screen unlock karke WhatsApp Business task RUN NOW dabayein ($target: $message)"
-                        else TelecomBridge.sendWhatsAppMessage(context, target, message, "whatsapp_business")
+                    "whatsapp_msg", "wab_msg" -> {
+                        val isBiz = type == "wab_msg"
+                        val pkg = if (isBiz) "com.whatsapp.w4b" else "com.whatsapp"
+                        if (locked) {
+                            // 1) Try Direct Reply via NotificationListenerService (works even on lock screen!)
+                            val replied = m8.tw.noorkamal.tw.service.TWNotificationListenerService.replyTo(target, message, context)
+                            if (replied) {
+                                "✅ Lock screen par direct reply se $target ko message bhej diya!"
+                            } else if (m8.tw.noorkamal.tw.security.SecureKeyStore.isSmsFallbackWhenLockedEnabled(context)) {
+                                // 2) Asleep-proof SMS Auto-Fallback so 6:00 AM message is never missed!
+                                val smsRes = TelecomBridge.sendSms(context, target, message)
+                                if (smsRes.startsWith("✅")) "✅ Phone locked tha — SMS fallback se $target ko bhej diya!"
+                                else smsRes
+                            } else if (m8.tw.noorkamal.tw.security.SecureKeyStore.isAutoRunOnUnlockEnabled(context)) {
+                                // 3) Wait cleanly and auto-run the instant phone unlocks (ACTION_USER_PRESENT)
+                                store.updateTaskStatus(taskId, "PENDING_UNLOCK")
+                                postNotification(context, taskId.hashCode(), "TW Task Waiting",
+                                    "Phone locked tha — unlock karte hi $target ko message bhej dunga.")
+                                return false to "WAITING_UNLOCK"
+                            } else {
+                                "⚠️ Phone locked tha — unlock karke RUN dabayein ($target: $message)"
+                            }
+                        } else {
+                            TelecomBridge.sendWhatsAppMessage(context, target, message, if (isBiz) "whatsapp_business" else "whatsapp")
+                        }
                     }
                     "wa_call" -> {
                         if (locked) "⚠️ Phone locked tha — unlock karke call lagayein ($target)"

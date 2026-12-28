@@ -59,6 +59,8 @@ class TWNotificationListenerService : NotificationListenerService() {
         var latestOtp: OtpInfo? = null
             private set
 
+        private val recentAnnounceDedup = ConcurrentHashMap<String, Long>()
+
         // Regex patterns for detecting OTPs / verification codes
         private val OTP_PATTERNS = listOf(
             Pattern.compile("(?i)(?:otp|code|verification|passwd|pin|security code)\\s*(?:is|:|-)?\\s*(\\d{4,8})"),
@@ -149,7 +151,7 @@ class TWNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         if (sbn == null) return
-        processNotification(sbn)
+        processNotification(sbn, announce = true)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -172,7 +174,7 @@ class TWNotificationListenerService : NotificationListenerService() {
         }
     }
 
-    private fun processNotification(sbn: StatusBarNotification) {
+    private fun processNotification(sbn: StatusBarNotification, announce: Boolean = false) {
         val n = sbn.notification ?: return
         val extras = n.extras ?: return
 
@@ -261,6 +263,44 @@ class TWNotificationListenerService : NotificationListenerService() {
                     )
                     Log.i(TAG, "🔑 Detected OTP: $code from ${latestOtp?.sender}")
                     break
+                }
+            }
+        }
+
+        // Smart Incoming Message Voice Reader + Auto-Draft Customized Reply
+        val isMsgApp = replyAction != null ||
+            Notification.CATEGORY_MESSAGE == n.category ||
+            sbn.packageName.lowercase().let {
+                it.contains("whatsapp") || it.contains("telegram") || it.contains("imo") ||
+                    it.contains("mms") || it.contains("messaging") || it.contains("orca") ||
+                    it.contains("instagram") || it.contains("signal")
+            }
+
+        if (announce && isMsgApp && !sbn.isOngoing &&
+            m8.tw.noorkamal.tw.security.SecureKeyStore.isAutoReadDraftEnabled(this)
+        ) {
+            val dedupKey = "${sbn.packageName}|$title|$text"
+            val now = System.currentTimeMillis()
+            val prev = recentAnnounceDedup[dedupKey]
+            if (prev == null || now - prev > 4000L) {
+                recentAnnounceDedup[dedupKey] = now
+                if (recentAnnounceDedup.size > 60) recentAnnounceDedup.clear()
+
+                val draftText = m8.tw.noorkamal.tw.system.SmartVoiceHub.generateSmartDraft(title, text)
+                val draft = m8.tw.noorkamal.tw.system.SmartVoiceHub.DraftReply(
+                    notifKey = sbn.key,
+                    appName = appName,
+                    sender = title.ifBlank { appName },
+                    incomingText = text.take(140),
+                    draftText = draftText
+                )
+                m8.tw.noorkamal.tw.system.SmartVoiceHub.latestDraft = draft
+
+                val speakMsg = "$appName par ${draft.sender} ka message aaya: ${draft.incomingText}. " +
+                    "Maine reply draft kiya hai: $draftText"
+                m8.tw.noorkamal.tw.system.SmartVoiceHub.speak(this, speakMsg)
+                if (replyAction != null) {
+                    m8.tw.noorkamal.tw.system.IncomingCallReceiver.postDraftNotification(this, draft)
                 }
             }
         }

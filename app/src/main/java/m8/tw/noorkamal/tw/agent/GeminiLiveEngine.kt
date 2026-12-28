@@ -799,6 +799,24 @@ AUTONOMOUS OPERATING DIRECTIVES:
                     currentNodes
                 )
             }
+            "answer_incoming_call" -> m8.tw.noorkamal.tw.system.SmartVoiceHub.answerIncomingCall(context)
+            "reject_incoming_call" -> m8.tw.noorkamal.tw.system.SmartVoiceHub.rejectIncomingCall(context)
+            "send_draft_reply" -> {
+                val draft = m8.tw.noorkamal.tw.system.SmartVoiceHub.latestDraft
+                val customMsg = args.optString("message").trim()
+                if (draft == null) {
+                    "❌ Koi pending draft reply nahi mila."
+                } else {
+                    val toSend = customMsg.ifBlank { draft.draftText }
+                    val sent = TWNotificationListenerService.replyTo(draft.notifKey, toSend, context)
+                    if (sent) {
+                        m8.tw.noorkamal.tw.system.SmartVoiceHub.latestDraft = null
+                        "✅ ${draft.appName} par ${draft.sender} ko reply bhej diya: \"$toSend\""
+                    } else {
+                        "❌ Direct reply fail hua (${draft.appName})."
+                    }
+                }
+            }
             "web_search" -> {
                 val query = args.optString("query").ifBlank { args.optString("text") }
                 if (query.isBlank()) {
@@ -1183,6 +1201,9 @@ AUTONOMOUS OPERATING DIRECTIVES:
             "take_screenshot" -> "Screenshot capture kar raha hoon, Sir"
             "clipboard_action" -> "Clipboard action kar raha hoon, Sir"
             "web_search" -> "Live web search kar raha hoon, Sir: ${args.optString("query")}"
+            "answer_incoming_call" -> "Call utha raha hoon, Sir"
+            "reject_incoming_call" -> "Call cut kar raha hoon, Sir"
+            "send_draft_reply" -> "Draft reply bhej raha hoon, Sir"
             "read_screen" -> "Screen inspect kar raha hoon, Sir"
             "lock_phone" -> "Phone lock kar raha hoon, Sir"
             "toggle_wifi" -> "Wi-Fi ${if (args.optBoolean("enable", true)) "on" else "off"} kar raha hoon, Sir"

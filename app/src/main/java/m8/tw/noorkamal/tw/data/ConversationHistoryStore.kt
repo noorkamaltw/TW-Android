@@ -411,8 +411,11 @@ class ConversationHistoryStore(context: Context) {
     fun getPendingTasks(): List<TaskEntry> =
         getTasks().filter { it.status == "PENDING" }
 
+    fun getPendingUnlockTasks(): List<TaskEntry> =
+        getTasks().filter { it.status == "PENDING_UNLOCK" }
+
     fun updateTaskStatus(taskId: String, status: String): Boolean {
-        if (status !in setOf("PENDING", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "NEEDS_REVIEW")) return false
+        if (status !in setOf("PENDING", "PENDING_UNLOCK", "RUNNING", "COMPLETED", "FAILED", "CANCELLED", "NEEDS_REVIEW")) return false
         return try {
             val values = ContentValues().apply { put("status", status) }
             dbHelper.writableDatabase.update(
