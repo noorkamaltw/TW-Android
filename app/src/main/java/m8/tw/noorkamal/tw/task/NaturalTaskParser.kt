@@ -168,7 +168,7 @@ object NaturalTaskParser {
     private fun cleanTarget(raw: String): String =
         raw.replace(Regex("(?i)\\b(whatsapp\\s+business|whatsapp|business|sms|msg|message|par|pe|on|to|please|tw|hey|bhai|ko|ko\\s+bhi|aaj|kal|suba|subah|subha|morning|shaam|evening|raat|night)\\b"), " ")
             .replace(Regex("\\s+"), " ")
-            .trim(" ,.:;-")
+            .trim(' ', ',', '.', ':', ';', '-')
 
     private fun cleanMessage(raw: String): String {
         var s = raw.trim()
@@ -186,7 +186,7 @@ object NaturalTaskParser {
                 ""
             ).trim()
         } while (s != prev)
-        return s.replace(Regex("^[\"'“”]|[\"'“”]$"), "").trim(" ,.:;-")
+        return s.replace(Regex("^[\"'“”]|[\"'“”]$"), "").trim(' ', ',', '.', ':', ';', '-')
     }
 
     private fun parseScheduleTime(low: String): Long? {
