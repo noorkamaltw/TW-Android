@@ -105,9 +105,9 @@ class MainActivity : ComponentActivity() {
             val appLangState = remember {
                 mutableStateOf(m8.tw.noorkamal.tw.security.SecureKeyStore.getAppLanguage(this))
             }
-            TWTheme(darkTheme = darkThemeState.value, accent = accentState.value) {
+            TWTheme(darkTheme = true, accent = accentState.value) {
                 StarkMainScreen(
-                    isDarkTheme = darkThemeState.value,
+                    isDarkTheme = true,
                     onThemeChange = { enabled ->
                         darkThemeState.value = enabled
                         TWThemeCatalog.saveDark(this, enabled)

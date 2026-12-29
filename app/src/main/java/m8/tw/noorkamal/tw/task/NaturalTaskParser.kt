@@ -78,6 +78,14 @@ object NaturalTaskParser {
         val cleaned = stripTimePhrases(raw)
 
         // 4. Parse intent
+        val isKnownMsgPlatform = platform in listOf("WhatsApp", "WhatsApp Business", "SMS", "IMO")
+        if (!forcedPlatform.isNullOrBlank() && forcedPlatform != "Auto" &&
+            forcedPlatform !in listOf("WhatsApp", "WhatsApp Business", "SMS", "Phone", "IMO") &&
+            !isCallIntent(low) && !isMessageIntent(low)
+        ) {
+            return ParsedTask("open_app", forcedPlatform, forcedPlatform, "", scheduledAt, dateLabel, timeLabel, humanTime, "Open App → $forcedPlatform")
+        }
+
         if (isCallIntent(low)) {
             val target = extractCallTarget(cleaned)
             val actionType = when (platform) {
@@ -95,7 +103,7 @@ object NaturalTaskParser {
             val actionType = when (platform) {
                 "WhatsApp Business" -> "wab_msg"
                 "SMS" -> "sms"
-                else -> "whatsapp_msg"
+                else -> if (isKnownMsgPlatform) "whatsapp_msg" else "agent"
             }
             val msgPreview = msg.ifBlank { "Hi" }
             val tgtPreview = target.ifBlank { "contact" }

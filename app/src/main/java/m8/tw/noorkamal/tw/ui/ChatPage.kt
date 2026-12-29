@@ -1,5 +1,16 @@
 package m8.tw.noorkamal.tw.ui
 
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.window.Dialog
 import m8.tw.noorkamal.tw.ui.theme.TWStrings
 import m8.tw.noorkamal.tw.ui.theme.TWThemeCatalog
 import m8.tw.noorkamal.tw.ui.theme.ThemeAccent
@@ -108,16 +119,6 @@ fun ChatPage(
     var platformMenuExpanded by remember { mutableStateOf(false) }
     var taskList by remember { mutableStateOf(listOf<ConversationHistoryStore.TaskEntry>()) }
     var tasksRefreshKey by remember { mutableStateOf(0) }
-
-    // Coding Workspace live state
-    var codePrompt by remember { mutableStateOf("") }
-    var codeProject by remember { mutableStateOf("my_app") }
-    var codeFileName by remember { mutableStateOf("index.html") }
-    var generatedCode by remember { mutableStateOf("") }
-    var codeGenerating by remember { mutableStateOf(false) }
-    var codeStatus by remember { mutableStateOf("") }
-    var serverRunning by remember { mutableStateOf(LocalWebServer.isRunning()) }
-    var savedFilesList by remember { mutableStateOf("") }
 
     var speakingMessageId by remember { mutableStateOf<String?>(null) }
     var speechReady by remember { mutableStateOf(false) }
@@ -262,7 +263,7 @@ fun ChatPage(
                             scope.launch {
                                 withContext(Dispatchers.IO) { TaskScheduler.clearAll(context) }
                                 tasksRefreshKey++
-                                status = "Purane saare tasks clear ho gaye."
+                                status = "Cleared all saved tasks."
                             }
                         }) {
                             Text("CLEAR ALL", color = Color(0xFFFF7A7A), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
@@ -333,35 +334,38 @@ fun ChatPage(
                     }
                 }
 
-                // Platform override selector
+                // Platform selector — opens searchable dialog showing ALL installed apps on phone
                 Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("Platform:", color = Color.LightGray, fontSize = 12.5.sp)
-                    Box(Modifier.weight(1f)) {
-                        OutlinedButton(
-                            onClick = { platformMenuExpanded = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(taskPlatform, color = Color.White, fontSize = 12.5.sp)
-                        }
-                        DropdownMenu(
-                            expanded = platformMenuExpanded,
-                            onDismissRequest = { platformMenuExpanded = false }
-                        ) {
-                            listOf("Auto", "WhatsApp", "WhatsApp Business", "SMS", "Phone", "IMO").forEach { p ->
-                                DropdownMenuItem(
-                                    text = { Text(p) },
-                                    onClick = {
-                                        taskPlatform = p
-                                        platformMenuExpanded = false
-                                    }
-                                )
-                            }
-                        }
+                    OutlinedButton(
+                        onClick = { platformMenuExpanded = true },
+                        modifier = Modifier.weight(1f),
+                        border = BorderStroke(1.dp, cyan.copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            "$taskPlatform  ▾",
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            maxLines = 1
+                        )
                     }
+                }
+
+                if (platformMenuExpanded) {
+                    TWAppPickerDialog(
+                        context = context,
+                        selected = taskPlatform,
+                        accent = accent,
+                        onSelect = { chosen ->
+                            taskPlatform = chosen
+                            platformMenuExpanded = false
+                        },
+                        onDismiss = { platformMenuExpanded = false }
+                    )
                 }
 
                 // Live parsed preview card
@@ -530,7 +534,7 @@ fun ChatPage(
                             ) {
                                 TextButton(onClick = {
                                     TaskScheduler.runNow(context, task.id)
-                                    status = "Task run start ho gaya..."
+                                    status = "Starting task..."
                                     tasksRefreshKey++
                                 }) {
                                     Text("RUN", color = cyan, fontSize = 11.sp)
@@ -559,230 +563,10 @@ fun ChatPage(
                 }
             }
         } else if (selectedMode == "CODING") {
-            Column(
-                Modifier.weight(1f).fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    TWStrings.s(appLanguage, "coding_title"),
-                    color = cyan,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    TWStrings.s(appLanguage, "coding_sub"),
-                    color = Color.LightGray,
-                    fontSize = 11.5.sp
-                )
-
-                // Quick starter templates
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(
-                        Triple("Portfolio HTML", "index.html", "Create a modern dark cosmic portfolio website in a single HTML file with inline CSS and JS."),
-                        Triple("Calculator", "calc.html", "Create a sleek glowing scientific calculator in a single HTML file with inline CSS and JS."),
-                        Triple("Python Tool", "app.py", "Create a clean Python CLI todo list manager script using JSON file storage."),
-                        Triple("Termux Script", "setup.sh", "Create a bash script for Termux that shows battery, storage, RAM and IP address nicely.")
-                    ).forEach { (label, file, idea) ->
-                        OutlinedButton(onClick = {
-                            codeFileName = file
-                            codePrompt = idea
-                        }) {
-                            Text(label, color = cyan, fontSize = 11.sp)
-                        }
-                    }
-                }
-
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = codeProject,
-                        onValueChange = { codeProject = it.filter { c -> c.isLetterOrDigit() || c == '_' || c == '-' } },
-                        modifier = Modifier.weight(1f),
-                        label = { Text("Project Folder") },
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = codeFileName,
-                        onValueChange = { codeFileName = it.trim() },
-                        modifier = Modifier.weight(1f),
-                        label = { Text("File Name") },
-                        singleLine = true
-                    )
-                }
-
-                OutlinedTextField(
-                    value = codePrompt,
-                    onValueChange = { codePrompt = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
-                    label = { Text("What should TW build?") },
-                    placeholder = { Text("e.g. Modern dark landing page for my YouTube channel...") },
-                    minLines = 3
-                )
-
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        enabled = !codeGenerating,
-                        onClick = {
-                            if (codePrompt.isBlank()) {
-                                codeStatus = "Enter your idea first or tap a template."
-                                return@Button
-                            }
-                            scope.launch {
-                                codeGenerating = true
-                                codeStatus = "Generating code..."
-                                val res = GroqApiClient.groqFirstChat(
-                                    context,
-                                    listOf(
-                                        mapOf(
-                                            "role" to "system",
-                                            "content" to "You are an expert coder. Return ONLY clean complete working code for the requested file '$codeFileName'. Do not add explanations outside code."
-                                        ),
-                                        mapOf("role" to "user", "content" to codePrompt)
-                                    )
-                                )
-                                codeGenerating = false
-                                if (res.isNullOrBlank()) {
-                                    codeStatus = "No AI reply. Check your API key in Settings → AI Engine."
-                                } else {
-                                    val cleaned = res
-                                        .replace(Regex("^```[a-zA-Z0-9]*\\s*"), "")
-                                        .replace(Regex("\\s*```$"), "")
-                                        .trim()
-                                    generatedCode = cleaned
-                                    codeStatus = "Code ready! Tap SAVE FILE or COPY."
-                                }
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = cyan)
-                    ) {
-                        Text(if (codeGenerating) "GENERATING..." else "GENERATE CODE", color = bg, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            val (_, listing) = FileManagerBridge.listDirectory(codeProject.ifBlank { null })
-                            savedFilesList = listing
-                            codeStatus = "Workspace files refreshed."
-                        }
-                    }) {
-                        Text("FILES", color = cyan, fontSize = 12.sp)
-                    }
-                }
-
-                // Action buttons when code is present
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(onClick = {
-                        if (generatedCode.isBlank()) {
-                            codeStatus = "Code is empty — nothing to copy."
-                            return@OutlinedButton
-                        }
-                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        cb.setPrimaryClip(ClipData.newPlainText(codeFileName, generatedCode))
-                        codeStatus = "Code copied to clipboard!"
-                    }) {
-                        Text("COPY", color = Color.White, fontSize = 11.5.sp)
-                    }
-                    OutlinedButton(onClick = {
-                        if (generatedCode.isBlank()) {
-                            codeStatus = "Generate or paste code before saving."
-                            return@OutlinedButton
-                        }
-                        val proj = codeProject.ifBlank { "my_app" }
-                        val file = codeFileName.ifBlank { "index.html" }
-                        scope.launch {
-                            val (ok, msg) = FileManagerBridge.writeFile("$proj/$file", generatedCode, overwrite = true)
-                            codeStatus = if (ok) "Saved: Download/TWProjects/$proj/$file" else msg
-                        }
-                    }) {
-                        Text("SAVE FILE", color = Color(0xFF22D3A6), fontSize = 11.5.sp)
-                    }
-                    OutlinedButton(onClick = {
-                        val proj = codeProject.ifBlank { "my_app" }
-                        if (serverRunning) {
-                            val (_, msg) = LocalWebServer.stop()
-                            serverRunning = false
-                            codeStatus = msg
-                        } else {
-                            val (ok, msg) = LocalWebServer.start(proj, 8080)
-                            serverRunning = ok
-                            codeStatus = msg
-                        }
-                    }) {
-                        Text(
-                            if (serverRunning) "STOP SERVER" else "HOST WEB :8080",
-                            color = if (serverRunning) Color(0xFFFF7A7A) else Color(0xFFFFB830),
-                            fontSize = 11.5.sp
-                        )
-                    }
-                    if (serverRunning) {
-                        OutlinedButton(onClick = {
-                            try {
-                                context.startActivity(
-                                    android.content.Intent(
-                                        android.content.Intent.ACTION_VIEW,
-                                        android.net.Uri.parse("http://127.0.0.1:${LocalWebServer.currentPort}")
-                                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                )
-                            } catch (e: Exception) {
-                                codeStatus = "Browser open failed: ${e.message}"
-                            }
-                        }) {
-                            Text("OPEN SITE", color = cyan, fontSize = 11.5.sp)
-                        }
-                    }
-                }
-
-                if (codeStatus.isNotBlank()) {
-                    Text(
-                        codeStatus,
-                        color = if (codeStatus.startsWith("Saved") || codeStatus.startsWith("Code ready") || codeStatus.contains("copy") || serverRunning) Color(0xFF7FFFD4) else Color(0xFFFFA6A6),
-                        fontSize = 11.5.sp
-                    )
-                }
-
-                if (savedFilesList.isNotBlank()) {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp),
-                        color = panel,
-                        border = BorderStroke(1.dp, cyan.copy(alpha = 0.35f))
-                    ) {
-                        Text(
-                            savedFilesList,
-                            modifier = Modifier.padding(10.dp),
-                            color = Color.LightGray,
-                            fontSize = 11.sp
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = generatedCode,
-                    onValueChange = { generatedCode = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 210.dp),
-                    label = { Text("Code Editor ($codeFileName)") },
-                    placeholder = { Text("Generated code will appear here — you can also edit it...") },
-                    minLines = 8,
-                    textStyle = LocalTextStyle.current.copy(
-                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                        fontSize = 11.5.sp,
-                        color = Color(0xFFE6F6FF)
-                    )
-                )
-            }
+            TwBuilderPane(
+                accent = accent,
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            )
         } else if (showHistory) {
             Row(
                 Modifier.fillMaxWidth().padding(12.dp),
@@ -1424,4 +1208,188 @@ private fun markdownInline(source: String): AnnotatedString {
     }
     return builder
 }
+
+private data class InstalledAppItem(
+    val label: String,
+    val packageName: String,
+    val icon: Bitmap? = null,
+    val isBuiltIn: Boolean = false
+)
+
+@Composable
+private fun TWAppPickerDialog(
+    context: Context,
+    selected: String,
+    accent: ThemeAccent,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var apps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) {
+            val builtIns = listOf(
+                InstalledAppItem("Auto", "Smart auto-detect from your task", isBuiltIn = true),
+                InstalledAppItem("SMS", "Direct SMS message", isBuiltIn = true),
+                InstalledAppItem("Phone", "Direct phone call", isBuiltIn = true)
+            )
+            val pm = context.packageManager
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_LAUNCHER)
+            }
+            val installed = runCatching {
+                pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            }.getOrElse {
+                pm.queryIntentActivities(intent, 0)
+            }.mapNotNull { ri ->
+                runCatching {
+                    val pkg = ri.activityInfo.packageName
+                    val label = ri.loadLabel(pm).toString().trim()
+                    if (label.isBlank()) return@runCatching null
+                    val bmp = runCatching { drawableToSmallBitmap(ri.loadIcon(pm), 96) }.getOrNull()
+                    InstalledAppItem(label, pkg, bmp)
+                }.getOrNull()
+            }.distinctBy { it.packageName }
+                .sortedBy { it.label.lowercase(Locale.ROOT) }
+            builtIns + installed
+        }
+        loading = false
+    }
+
+    val filtered = remember(apps, query) {
+        val q = query.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) apps
+        else apps.filter {
+            it.label.lowercase(Locale.ROOT).contains(q) ||
+                it.packageName.lowercase(Locale.ROOT).contains(q)
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.78f),
+            shape = RoundedCornerShape(18.dp),
+            color = accent.darkCard,
+            border = BorderStroke(1.5.dp, accent.primary.copy(alpha = 0.55f))
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Select App / Platform (${apps.size})",
+                        color = accent.primary,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, "Close", tint = Color.LightGray)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Search installed apps...") },
+                    leadingIcon = { Icon(Icons.Default.Search, null, tint = accent.primary) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                if (loading) {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = accent.primary)
+                    }
+                } else if (filtered.isEmpty()) {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Text("No matching apps found.", color = Color.LightGray, fontSize = 13.sp)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(filtered, key = { if (it.isBuiltIn) "b_${it.label}" else it.packageName }) { item ->
+                            val isSelected = item.label.equals(selected, ignoreCase = true)
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(item.label) },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) accent.primary.copy(alpha = 0.18f) else accent.darkBg,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) accent.primary else accent.border
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    if (item.icon != null) {
+                                        Image(
+                                            bitmap = item.icon.asImageBitmap(),
+                                            contentDescription = item.label,
+                                            modifier = Modifier.size(32.dp)
+                                        )
+                                    } else {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .background(accent.primary.copy(alpha = 0.18f), RoundedCornerShape(8.dp)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                item.label.take(1).uppercase(Locale.ROOT),
+                                                color = accent.primary,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            item.label,
+                                            color = if (isSelected) accent.primary else Color.White,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            item.packageName,
+                                            color = Color.Gray,
+                                            fontSize = 10.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Text("✓", color = accent.primary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun drawableToSmallBitmap(drawable: Drawable, sizePx: Int): Bitmap {
+    val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    drawable.setBounds(0, 0, canvas.width, canvas.height)
+    drawable.draw(canvas)
+    return bmp
+}
+
 

@@ -5,25 +5,49 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.telecom.TelecomManager
+import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import m8.tw.noorkamal.tw.security.SecureKeyStore
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 /**
  * Shared hub for:
- * - Background voice announcements (incoming calls, incoming messages + drafted replies)
- * - Latest auto-drafted message reply state (for voice or 1-tap send)
+ * - Background voice announcements (Gemini TTS first, Android phone TTS fallback)
+ * - Latest incoming message cache (drafts reply ONLY when user asks)
+ * - Latest on-demand drafted message reply state (for voice or 1-tap send)
  * - Direct TelecomManager accept / reject ringing call actions
  */
 object SmartVoiceHub {
 
     private const val TAG = "SmartVoiceHub"
+
+    data class IncomingMessage(
+        val notifKey: String,
+        val appName: String,
+        val sender: String,
+        val incomingText: String,
+        val canReply: Boolean,
+        val timestamp: Long = System.currentTimeMillis()
+    )
 
     data class DraftReply(
         val notifKey: String,
@@ -33,6 +57,9 @@ object SmartVoiceHub {
         val draftText: String,
         val timestamp: Long = System.currentTimeMillis()
     )
+
+    @Volatile
+    var lastIncomingMessage: IncomingMessage? = null
 
     @Volatile
     var latestDraft: DraftReply? = null
@@ -46,10 +73,123 @@ object SmartVoiceHub {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val main = Handler(Looper.getMainLooper())
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .build()
 
+    /**
+     * Speaks text using Gemini TTS first (matching configured Gemini API key & voice).
+     * Automatically falls back to Android phone TextToSpeech if Gemini key is missing or fails.
+     */
     fun speak(context: Context, text: String) {
         if (text.isBlank()) return
         val appCtx = context.applicationContext
+        val apiKey = SecureKeyStore.getGeminiApiKey(appCtx)?.trim()
+        if (apiKey.isNullOrBlank()) {
+            speakWithPhoneTts(appCtx, text)
+            return
+        }
+        ioScope.launch {
+            val ok = trySpeakWithGeminiTts(appCtx, apiKey, text)
+            if (!ok) {
+                Log.w(TAG, "Gemini TTS failed/unavailable — falling back to phone TTS")
+                speakWithPhoneTts(appCtx, text)
+            }
+        }
+    }
+
+    private fun trySpeakWithGeminiTts(context: Context, apiKey: String, text: String): Boolean {
+        return try {
+            val voice = SecureKeyStore.getGeminiVoice(context).ifBlank { "Kore" }
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=$apiKey"
+            val bodyJson = JSONObject().apply {
+                put("contents", JSONArray().put(JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().put("text", text)))
+                }))
+                put("generationConfig", JSONObject().apply {
+                    put("responseModalities", JSONArray().put("AUDIO"))
+                    put("speechConfig", JSONObject().apply {
+                        put("voiceConfig", JSONObject().apply {
+                            put("prebuiltVoiceConfig", JSONObject().apply {
+                                put("voiceName", voice)
+                            })
+                        })
+                    })
+                })
+            }
+            val request = Request.Builder()
+                .url(url)
+                .post(bodyJson.toString().toRequestBody("application/json".toMediaType()))
+                .build()
+
+            httpClient.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "Gemini TTS HTTP ${resp.code}")
+                    return false
+                }
+                val raw = resp.body?.string() ?: return false
+                val json = JSONObject(raw)
+                val part = json.optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("inlineData") ?: return false
+                val b64 = part.optString("data")
+                if (b64.isBlank()) return false
+                val mime = part.optString("mimeType", "audio/L16;codec=pcm;rate=24000")
+                val sampleRate = Regex("rate=(\\d+)").find(mime)?.groupValues?.get(1)?.toIntOrNull() ?: 24000
+                val pcmBytes = Base64.decode(b64, Base64.DEFAULT)
+                playPcm24k(pcmBytes, sampleRate)
+                true
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Gemini TTS exception: ${e.message}")
+            false
+        }
+    }
+
+    private fun playPcm24k(pcmData: ByteArray, sampleRate: Int) {
+        if (pcmData.isEmpty()) return
+        val minBuf = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(pcmData.size)
+
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(minBuf)
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+
+        try {
+            track.write(pcmData, 0, pcmData.size)
+            track.play()
+            val durationMs = ((pcmData.size.toLong() * 1000L) / (sampleRate * 2L)).coerceIn(300L, 30_000L)
+            Thread.sleep(durationMs + 200L)
+        } finally {
+            runCatching { track.stop() }
+            runCatching { track.release() }
+        }
+    }
+
+    private fun speakWithPhoneTts(appCtx: Context, text: String) {
         main.post {
             try {
                 if (tts == null) {

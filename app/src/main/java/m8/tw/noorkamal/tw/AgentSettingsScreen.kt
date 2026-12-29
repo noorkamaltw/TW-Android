@@ -288,7 +288,7 @@ fun AgentSettingsScreen(
                     Triple("authority", TWStrings.s(appLanguage, "folder_authority"), TWStrings.s(appLanguage, "folder_authority_sub")) to Triple(Icons.Default.Shield, accent.primary, "permission accessibility shizuku admin overlay microphone notification call sms contacts camera smart lock extend unlock"),
                     Triple("ai", TWStrings.s(appLanguage, "folder_ai"), TWStrings.s(appLanguage, "folder_ai_sub")) to Triple(Icons.Default.ElectricBolt, accent.secondary, "gemini groq openrouter api key model llm provider live"),
                     Triple("butler", TWStrings.s(appLanguage, "folder_butler"), TWStrings.s(appLanguage, "folder_butler_sub")) to Triple(Icons.Default.RecordVoiceOver, accent.glow, "wake word hey tw sound effects auto read draft reply incoming call sms fallback unlock task"),
-                    Triple("theme", TWStrings.s(appLanguage, "folder_theme"), TWStrings.s(appLanguage, "folder_theme_sub")) to Triple(Icons.Default.Palette, accent.primary, "theme core arc reactor color dark light combo cyan red green purple gold"),
+                    Triple("theme", TWStrings.s(appLanguage, "folder_theme"), TWStrings.s(appLanguage, "folder_theme_sub")) to Triple(Icons.Default.Palette, accent.primary, "appearances appearance theme core arc reactor color combo cyan red green purple gold"),
                     Triple("customize", TWStrings.s(appLanguage, "folder_customize"), TWStrings.s(appLanguage, "folder_customize_sub")) to Triple(Icons.Default.Tune, accent.secondary, "voice language app spoken message hindi bangla english malay malaysian customize")
                 )
                 val q = settingsSearch.trim().lowercase()
@@ -608,8 +608,8 @@ fun AgentSettingsScreen(
             var autoReadDraft by remember { mutableStateOf(SecureKeyStore.isAutoReadDraftEnabled(context)) }
             SwitchRow(
                 icon = Icons.Default.NotificationsActive,
-                title = "Auto-Read Messages & Draft Reply",
-                subtitle = "Speak sender + message from WhatsApp/Business/Telegram/IMO/SMS and draft a reply",
+                title = "Auto-Read Incoming Notifications",
+                subtitle = "Speak sender & message using Gemini TTS (phone TTS fallback). Drafts reply only when you ask.",
                 checked = autoReadDraft,
                 iconColor = accent.primary
             ) { enabled ->
@@ -657,7 +657,7 @@ fun AgentSettingsScreen(
 
 
             if (selectedFolder == "theme") {
-                SectionHeader("Appearance & Cores", Icons.Default.Palette)
+                SectionHeader("Appearances", Icons.Default.Palette)
 
                 // Live animated Arc Reactor preview
                 Surface(
@@ -701,15 +701,7 @@ fun AgentSettingsScreen(
                     }
                 }
 
-                SwitchRow(
-                    icon = Icons.Default.Settings,
-                    title = "Dark Theme",
-                    subtitle = "Turn off to use Light Theme",
-                    checked = isDarkTheme,
-                    iconColor = accent.primary
-                ) { onThemeChange(it) }
-
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(4.dp))
                 SectionHeader("Select Core (${CoreStyle.entries.size} Designs)", Icons.Default.Adjust)
                 Spacer(Modifier.height(4.dp))
 
@@ -860,7 +852,7 @@ fun AgentSettingsScreen(
                 // Full-App Theme & Cores shortcut
                 SettingsRow(
                     Icons.Default.Palette,
-                    "Theme & Arc Reactor Cores",
+                    "Appearances & Arc Reactor Cores",
                     "${coreStyle.label} • ${accent.name} (3-color combo)",
                     accent.primary
                 ) { selectedFolder = "theme" }

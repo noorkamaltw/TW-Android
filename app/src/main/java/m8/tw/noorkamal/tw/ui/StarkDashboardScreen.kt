@@ -499,7 +499,7 @@ Spacer(Modifier.height(20.dp))
                         Triple("authority", "Authority", Icons.Default.Shield),
                         Triple("ai", "AI Engine & API", Icons.Default.Bolt),
                         Triple("butler", "Butler", Icons.Default.RecordVoiceOver),
-                        Triple("theme", "Theme", Icons.Default.Palette),
+                        Triple("theme", "Appearances", Icons.Default.Palette),
                         Triple("customize", "Customize TW", Icons.Default.Tune)
                     )
 

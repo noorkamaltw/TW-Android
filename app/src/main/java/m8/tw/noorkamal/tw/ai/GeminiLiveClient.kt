@@ -1612,8 +1612,21 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
             })
         })
         fns.put(JSONObject().apply {
+            put("name", "draft_reply_to_last")
+            put("description", "Draft a reply ONLY when the user explicitly asks to draft a reply to the latest incoming notification message.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("custom_text", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Optional custom reply text requested by the user; leave blank to auto-compose a polite draft.")
+                    })
+                })
+            })
+        })
+        fns.put(JSONObject().apply {
             put("name", "send_draft_reply")
-            put("description", "Send the latest auto-drafted notification reply (optionally with modified message text) when user approves sending it.")
+            put("description", "Send the drafted notification reply (optionally with modified message text) when user approves sending it.")
             put("parameters", JSONObject().apply {
                 put("type", "OBJECT")
                 put("properties", JSONObject().apply {

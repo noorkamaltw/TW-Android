@@ -803,6 +803,30 @@ AUTONOMOUS OPERATING DIRECTIVES:
             }
             "answer_incoming_call" -> m8.tw.noorkamal.tw.system.SmartVoiceHub.answerIncomingCall(context)
             "reject_incoming_call" -> m8.tw.noorkamal.tw.system.SmartVoiceHub.rejectIncomingCall(context)
+            "draft_reply_to_last" -> {
+                val last = m8.tw.noorkamal.tw.system.SmartVoiceHub.lastIncomingMessage
+                if (last == null) {
+                    "❌ No recent incoming notification message found to draft a reply for."
+                } else {
+                    val custom = args.optString("custom_text").trim()
+                    val msgLang = m8.tw.noorkamal.tw.security.SecureKeyStore.getMessageLanguage(context)
+                    val draftText = custom.ifBlank {
+                        m8.tw.noorkamal.tw.system.SmartVoiceHub.generateSmartDraft(last.sender, last.incomingText, msgLang)
+                    }
+                    val draft = m8.tw.noorkamal.tw.system.SmartVoiceHub.DraftReply(
+                        notifKey = last.notifKey,
+                        appName = last.appName,
+                        sender = last.sender,
+                        incomingText = last.incomingText,
+                        draftText = draftText
+                    )
+                    m8.tw.noorkamal.tw.system.SmartVoiceHub.latestDraft = draft
+                    if (last.canReply) {
+                        m8.tw.noorkamal.tw.system.IncomingCallReceiver.postDraftNotification(context, draft)
+                    }
+                    "✅ Drafted reply for ${last.sender} (${last.appName}): \"$draftText\". Say 'send it' to send."
+                }
+            }
             "send_draft_reply" -> {
                 val draft = m8.tw.noorkamal.tw.system.SmartVoiceHub.latestDraft
                 val customMsg = args.optString("message").trim()
@@ -1205,6 +1229,7 @@ AUTONOMOUS OPERATING DIRECTIVES:
             "web_search" -> "Live web search kar raha hoon, Sir: ${args.optString("query")}"
             "answer_incoming_call" -> "Call utha raha hoon, Sir"
             "reject_incoming_call" -> "Call cut kar raha hoon, Sir"
+            "draft_reply_to_last" -> "Drafting reply to latest message, Sir"
             "send_draft_reply" -> "Draft reply bhej raha hoon, Sir"
             "read_screen" -> "Screen inspect kar raha hoon, Sir"
             "lock_phone" -> "Phone lock kar raha hoon, Sir"

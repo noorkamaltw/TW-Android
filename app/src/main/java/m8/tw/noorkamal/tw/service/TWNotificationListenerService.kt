@@ -286,23 +286,20 @@ class TWNotificationListenerService : NotificationListenerService() {
                 recentAnnounceDedup[dedupKey] = now
                 if (recentAnnounceDedup.size > 60) recentAnnounceDedup.clear()
 
-                val msgLang = m8.tw.noorkamal.tw.security.SecureKeyStore.getMessageLanguage(this)
-                val draftText = m8.tw.noorkamal.tw.system.SmartVoiceHub.generateSmartDraft(title, text, msgLang)
-                val draft = m8.tw.noorkamal.tw.system.SmartVoiceHub.DraftReply(
-                    notifKey = sbn.key,
-                    appName = appName,
-                    sender = title.ifBlank { appName },
-                    incomingText = text.take(140),
-                    draftText = draftText
-                )
-                m8.tw.noorkamal.tw.system.SmartVoiceHub.latestDraft = draft
+                val sender = title.ifBlank { appName }
+                val snippet = text.take(140)
+                m8.tw.noorkamal.tw.system.SmartVoiceHub.lastIncomingMessage =
+                    m8.tw.noorkamal.tw.system.SmartVoiceHub.IncomingMessage(
+                        notifKey = sbn.key,
+                        appName = appName,
+                        sender = sender,
+                        incomingText = snippet,
+                        canReply = replyAction != null
+                    )
 
-                val speakMsg = "New message on $appName from ${draft.sender}: ${draft.incomingText}. " +
-                    "I drafted a reply: $draftText"
+                // Read sender + message ONLY (no auto-draft unless user asks)
+                val speakMsg = "New message on $appName from $sender: $snippet."
                 m8.tw.noorkamal.tw.system.SmartVoiceHub.speak(this, speakMsg)
-                if (replyAction != null) {
-                    m8.tw.noorkamal.tw.system.IncomingCallReceiver.postDraftNotification(this, draft)
-                }
             }
         }
     }
