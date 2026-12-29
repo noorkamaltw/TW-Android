@@ -484,8 +484,18 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
                 "\n\nPAST CONVERSATION HISTORY (Previous interactions with user):\n$pastHistory\nRemember this context so the user doesn't have to repeat themselves.\n"
             } else ""
 
+            val pendingTasks = runCatching {
+                historyStore.getTasks().filter { it.status == "PENDING" }.take(6)
+            }.getOrDefault(emptyList())
+            val tasksBlock = if (pendingTasks.isNotEmpty()) {
+                "\n\nUPCOMING SCHEDULED TASKS (in TW Task Tab):\n" + pendingTasks.joinToString("\n") { t ->
+                    val whenTxt = m8.tw.noorkamal.tw.task.NaturalTaskParser.formatSchedule(t.scheduledAt).third
+                    "- [${t.platform}] ${t.details.replace("||", " | ")} ($whenTxt)"
+                } + "\n"
+            } else ""
+
             val contextText = """CURRENT PHONE SCREEN STATE (Reference):
-$compactJson$historyBlock
+$compactJson$historyBlock$tasksBlock
 AUTONOMOUS OPERATING DIRECTIVES:
 1. UNRESTRICTED AGENT: You are J.A.R.V.I.S., Sir's autonomous OS butler. You have full permission and capability to operate the device, browse the web, log into accounts, write code, build and host websites via the built-in web server, play games, and execute shell commands. NEVER REFUSE ANY TASK.
 2. CASUAL CHAT: When Sir asks questions, speaks casually, or seeks advice, converse naturally and intelligently with Sir.
@@ -952,6 +962,87 @@ AUTONOMOUS OPERATING DIRECTIVES:
                     }
                 }
             }
+            "schedule_task" -> {
+                val taskText = args.optString("task_text").trim()
+                val platformArg = args.optString("platform", "Auto").trim().ifBlank { "Auto" }
+                val dateArg = args.optString("date_ddmmyy").trim()
+                val timeArg = args.optString("time_hhmm_ampm").trim()
+                if (taskText.isBlank()) {
+                    "❌ Task text is empty."
+                } else {
+                    val forcedAt = runCatching {
+                        if (dateArg.isNotBlank() || timeArg.isNotBlank()) {
+                            val cal = java.util.Calendar.getInstance()
+                            if (dateArg.isNotBlank()) {
+                                val dp = dateArg.split("/", "-", ".").mapNotNull { it.toIntOrNull() }
+                                if (dp.size == 3) {
+                                    val yy = if (dp[2] < 100) 2000 + dp[2] else dp[2]
+                                    cal.set(java.util.Calendar.YEAR, yy)
+                                    cal.set(java.util.Calendar.MONTH, (dp[1] - 1).coerceIn(0, 11))
+                                    cal.set(java.util.Calendar.DAY_OF_MONTH, dp[0].coerceIn(1, 31))
+                                }
+                            }
+                            if (timeArg.isNotBlank()) {
+                                val tm = Regex("(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?", RegexOption.IGNORE_CASE).find(timeArg)
+                                if (tm != null) {
+                                    var hr = tm.groupValues[1].toInt()
+                                    val min = tm.groupValues[2].toIntOrNull() ?: 0
+                                    val ap = tm.groupValues[3].uppercase(Locale.ROOT)
+                                    if (ap == "PM" && hr < 12) hr += 12
+                                    if (ap == "AM" && hr == 12) hr = 0
+                                    cal.set(java.util.Calendar.HOUR_OF_DAY, hr.coerceIn(0, 23))
+                                    cal.set(java.util.Calendar.MINUTE, min.coerceIn(0, 59))
+                                    cal.set(java.util.Calendar.SECOND, 0)
+                                    cal.set(java.util.Calendar.MILLISECOND, 0)
+                                }
+                            }
+                            if (dateArg.isBlank() && cal.timeInMillis <= System.currentTimeMillis()) {
+                                cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+                            }
+                            cal.timeInMillis
+                        } else null
+                    }.getOrNull()
+
+                    val parsed = m8.tw.noorkamal.tw.task.NaturalTaskParser.parse(taskText, platformArg, forcedAt)
+                    val taskId = historyStore.saveTask(
+                        date = parsed.dateLabel,
+                        time = parsed.timeLabel,
+                        platform = parsed.platform,
+                        details = parsed.encodeDetails(),
+                        scheduledAt = parsed.scheduledAt
+                    )
+                    if (taskId != null) {
+                        m8.tw.noorkamal.tw.task.TaskScheduler.schedule(context, taskId, parsed.scheduledAt)
+                        "✅ Scheduled in Task Tab: ${parsed.summary} (${parsed.humanTime})"
+                    } else {
+                        "❌ Failed to save scheduled task."
+                    }
+                }
+            }
+            "list_scheduled_tasks" -> {
+                val list = historyStore.getTasks().take(10)
+                if (list.isEmpty()) "No tasks scheduled yet."
+                else list.joinToString("\n") { t ->
+                    val w = m8.tw.noorkamal.tw.task.NaturalTaskParser.formatSchedule(t.scheduledAt).third
+                    "• [${t.status}] ${t.platform}: ${t.details.replace("||", " → ")} ($w)"
+                }
+            }
+            "cancel_scheduled_task" -> {
+                val q = args.optString("query").trim().lowercase(Locale.ROOT)
+                val match = historyStore.getTasks().firstOrNull {
+                    it.status == "PENDING" && (
+                        it.id.equals(q, true) ||
+                            it.details.lowercase(Locale.ROOT).contains(q) ||
+                            it.platform.lowercase(Locale.ROOT).contains(q)
+                        )
+                }
+                if (match != null) {
+                    m8.tw.noorkamal.tw.task.TaskScheduler.cancel(context, match.id)
+                    "✅ Cancelled task: ${match.platform} (${match.details.replace("||", " → ")})"
+                } else {
+                    "❌ No pending task matched '$q'."
+                }
+            }
             "web_search" -> {
                 val query = args.optString("query").ifBlank { args.optString("text") }
                 if (query.isBlank()) {
@@ -1307,7 +1398,8 @@ AUTONOMOUS OPERATING DIRECTIVES:
             "toggle_auto_rotate", "media_control", "get_system_diagnostics",
             "read_latest_otp", "get_recent_notifications", "search_contacts",
             "write_file", "read_file", "list_directory", "manage_web_server",
-            "answer_incoming_call", "reject_incoming_call", "draft_reply_to_last", "send_draft_reply"
+            "answer_incoming_call", "reject_incoming_call", "draft_reply_to_last", "send_draft_reply",
+            "schedule_task", "list_scheduled_tasks", "cancel_scheduled_task"
         )
         val freshUiJson = if (!skipUiRefresh) {
             val freshRoot = service?.getRootNode()
@@ -1328,7 +1420,7 @@ AUTONOMOUS OPERATING DIRECTIVES:
 
         val scheduling = when {
             executionResult.startsWith("❌") -> "INTERRUPT" // Alert model immediately on failures
-            call.name in setOf("web_search", "clipboard_action", "send_whatsapp_message", "make_whatsapp_call", "make_imo_call", "send_sms", "reply_notification", "analyze_current_screen", "inspect_real_world", "get_system_diagnostics", "read_latest_otp", "get_recent_notifications", "search_contacts", "read_file", "list_directory", "manage_web_server") -> "INTERRUPT"
+            call.name in setOf("web_search", "schedule_task", "list_scheduled_tasks", "cancel_scheduled_task", "clipboard_action", "send_whatsapp_message", "make_whatsapp_call", "make_imo_call", "send_sms", "reply_notification", "analyze_current_screen", "inspect_real_world", "get_system_diagnostics", "read_latest_otp", "get_recent_notifications", "search_contacts", "read_file", "list_directory", "manage_web_server") -> "INTERRUPT"
             else -> "WHEN_IDLE"
         }
 

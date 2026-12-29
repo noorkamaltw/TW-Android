@@ -119,6 +119,18 @@ fun ChatPage(
     var platformMenuExpanded by remember { mutableStateOf(false) }
     var taskList by remember { mutableStateOf(listOf<ConversationHistoryStore.TaskEntry>()) }
     var tasksRefreshKey by remember { mutableStateOf(0) }
+    val initCal = remember { java.util.Calendar.getInstance() }
+    var taskDay by remember { mutableStateOf(String.format("%02d", initCal.get(java.util.Calendar.DAY_OF_MONTH))) }
+    var taskMonth by remember { mutableStateOf(String.format("%02d", initCal.get(java.util.Calendar.MONTH) + 1)) }
+    var taskYear by remember { mutableStateOf(String.format("%02d", initCal.get(java.util.Calendar.YEAR) % 100)) }
+    var taskHour by remember {
+        val h12 = initCal.get(java.util.Calendar.HOUR).let { if (it == 0) 12 else it }
+        mutableStateOf(String.format("%02d", h12))
+    }
+    var taskMinute by remember { mutableStateOf(String.format("%02d", initCal.get(java.util.Calendar.MINUTE))) }
+    var taskAmPm by remember {
+        mutableStateOf(if (initCal.get(java.util.Calendar.AM_PM) == java.util.Calendar.PM) "PM" else "AM")
+    }
 
     var speakingMessageId by remember { mutableStateOf<String?>(null) }
     var speechReady by remember { mutableStateOf(false) }
@@ -230,9 +242,33 @@ fun ChatPage(
         }
 
         if (selectedMode == "TASK") {
-            val preview = remember(smartTaskInput, taskPlatform, forcedScheduleAt) {
+            val computedScheduleAt = remember(taskDay, taskMonth, taskYear, taskHour, taskMinute, taskAmPm, forcedScheduleAt) {
+                if (forcedScheduleAt != null) forcedScheduleAt
+                else {
+                    val d = taskDay.toIntOrNull()
+                    val m = taskMonth.toIntOrNull()
+                    val y = taskYear.toIntOrNull()
+                    val h = taskHour.toIntOrNull()
+                    val min = taskMinute.toIntOrNull() ?: 0
+                    if (d != null && m != null && y != null && h != null &&
+                        d in 1..31 && m in 1..12 && h in 1..12 && min in 0..59
+                    ) {
+                        val fullY = if (y < 100) 2000 + y else y
+                        val hr24 = when {
+                            taskAmPm == "PM" && h < 12 -> h + 12
+                            taskAmPm == "AM" && h == 12 -> 0
+                            else -> h
+                        }
+                        java.util.Calendar.getInstance().apply {
+                            set(fullY, m - 1, d, hr24, min, 0)
+                            set(java.util.Calendar.MILLISECOND, 0)
+                        }.timeInMillis
+                    } else null
+                }
+            }
+            val preview = remember(smartTaskInput, taskPlatform, computedScheduleAt) {
                 if (smartTaskInput.isBlank()) null
-                else NaturalTaskParser.parse(smartTaskInput, taskPlatform, forcedScheduleAt)
+                else NaturalTaskParser.parse(smartTaskInput, taskPlatform, computedScheduleAt)
             }
 
             Column(
@@ -253,7 +289,7 @@ fun ChatPage(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            TWStrings.s(appLanguage, "smart_task_sub"),
+                            "Schedule via this form or voice command (auto-synced).",
                             color = Color.LightGray,
                             fontSize = 11.5.sp
                         )
@@ -271,87 +307,31 @@ fun ChatPage(
                     }
                 }
 
-                // Natural language smart input box
-                OutlinedTextField(
-                    value = smartTaskInput,
-                    onValueChange = { smartTaskInput = it },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
-                    label = { Text("Task (e.g. tomorrow 6 am message brother hi)") },
-                    placeholder = {
-                        Text("Examples:\n• tomorrow 6 am message brother hi\n• in 10 min call Rahul\n• 9 am SMS Dad: good morning")
-                    },
-                    minLines = 3
-                )
-
-                // Quick time preset chips
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                // 1) TOP: Platform selector (shows ALL installed apps on phone)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = panel,
+                    border = BorderStroke(1.dp, accent.border)
                 ) {
-                    listOf(
-                        "Auto Time" to null,
-                        "+1 min" to 1L,
-                        "+10 min" to 10L,
-                        "+30 min" to 30L,
-                        "6:00 AM" to -6L,
-                        "9:00 AM" to -9L
-                    ).forEach { (chipLabel, code) ->
-                        val isSelected = when (code) {
-                            null -> forcedScheduleAt == null
-                            else -> forcedScheduleAt != null && NaturalTaskParser.formatSchedule(forcedScheduleAt).third.contains(
-                                when (code) {
-                                    -6L -> "06:00 AM"
-                                    -9L -> "09:00 AM"
-                                    else -> "___"
-                                }
-                            )
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                forcedScheduleAt = when (code) {
-                                    null -> null
-                                    -6L, -9L -> {
-                                        val hr = if (code == -6L) 6 else 9
-                                        java.util.Calendar.getInstance().apply {
-                                            set(java.util.Calendar.HOUR_OF_DAY, hr)
-                                            set(java.util.Calendar.MINUTE, 0)
-                                            set(java.util.Calendar.SECOND, 0)
-                                            set(java.util.Calendar.MILLISECOND, 0)
-                                            if (timeInMillis <= System.currentTimeMillis()) {
-                                                add(java.util.Calendar.DAY_OF_YEAR, 1)
-                                            }
-                                        }.timeInMillis
-                                    }
-                                    else -> System.currentTimeMillis() + code * 60_000L
-                                }
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (isSelected) cyan.copy(alpha = 0.2f) else Color.Transparent
-                            )
-                        ) {
-                            Text(chipLabel, color = if (isSelected) cyan else Color.LightGray, fontSize = 11.5.sp)
-                        }
-                    }
-                }
-
-                // Platform selector — opens searchable dialog showing ALL installed apps on phone
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Platform:", color = Color.LightGray, fontSize = 12.5.sp)
-                    OutlinedButton(
-                        onClick = { platformMenuExpanded = true },
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, cyan.copy(alpha = 0.55f))
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            "$taskPlatform  ▾",
-                            color = Color.White,
-                            fontSize = 12.5.sp,
-                            maxLines = 1
-                        )
+                        Text("Platform", color = cyan, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        OutlinedButton(
+                            onClick = { platformMenuExpanded = true },
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, cyan.copy(alpha = 0.6f))
+                        ) {
+                            Text(
+                                "$taskPlatform  ▾",
+                                color = Color.White,
+                                fontSize = 13.sp,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 
@@ -368,23 +348,152 @@ fun ChatPage(
                     )
                 }
 
-                // Live parsed preview card
-                if (preview != null) {
+                // 2) DATE (DD / MM / YY) & TIME (HH : MM  AM/PM)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = panel,
+                    border = BorderStroke(1.dp, accent.border)
+                ) {
                     Column(
-                        Modifier.fillMaxWidth()
-                            .background(panel, RoundedCornerShape(12.dp))
-                            .border(1.dp, cyan.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text("AUTO-DETECTED PLAN", color = cyan, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                        Text(preview.summary, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Time: ${preview.humanTime}  •  Mode: Direct Auto-Run (no popup)",
-                            color = Color(0xFF7FFFD4),
-                            fontSize = 11.5.sp
-                        )
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Date", color = cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
+                            OutlinedTextField(
+                                value = taskDay,
+                                onValueChange = { forcedScheduleAt = null; taskDay = it.filter(Char::isDigit).take(2) },
+                                label = { Text("DD", fontSize = 10.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = taskMonth,
+                                onValueChange = { forcedScheduleAt = null; taskMonth = it.filter(Char::isDigit).take(2) },
+                                label = { Text("MM", fontSize = 10.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = taskYear,
+                                onValueChange = { forcedScheduleAt = null; taskYear = it.filter(Char::isDigit).take(2) },
+                                label = { Text("YY", fontSize = 10.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text("Time", color = cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(38.dp))
+                            OutlinedTextField(
+                                value = taskHour,
+                                onValueChange = { forcedScheduleAt = null; taskHour = it.filter(Char::isDigit).take(2) },
+                                label = { Text("HH", fontSize = 10.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = taskMinute,
+                                onValueChange = { forcedScheduleAt = null; taskMinute = it.filter(Char::isDigit).take(2) },
+                                label = { Text("MM", fontSize = 10.sp) },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                listOf("AM", "PM").forEach { ap ->
+                                    val sel = taskAmPm == ap
+                                    Button(
+                                        onClick = { forcedScheduleAt = null; taskAmPm = ap },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (sel) cyan else bg
+                                        ),
+                                        border = BorderStroke(1.dp, if (sel) cyan else accent.border)
+                                    ) {
+                                        Text(ap, color = if (sel) Color.Black else Color.LightGray, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Quick date helper chips
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf("Today", "Tomorrow", "+10m", "6:00 AM", "2:00 PM").forEach { chip ->
+                                OutlinedButton(
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    onClick = {
+                                        val c = java.util.Calendar.getInstance()
+                                        when (chip) {
+                                            "Tomorrow" -> c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+                                            "+10m" -> c.add(java.util.Calendar.MINUTE, 10)
+                                            "6:00 AM" -> {
+                                                c.set(java.util.Calendar.HOUR_OF_DAY, 6)
+                                                c.set(java.util.Calendar.MINUTE, 0)
+                                                if (c.timeInMillis <= System.currentTimeMillis()) c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+                                            }
+                                            "2:00 PM" -> {
+                                                c.set(java.util.Calendar.HOUR_OF_DAY, 14)
+                                                c.set(java.util.Calendar.MINUTE, 0)
+                                                if (c.timeInMillis <= System.currentTimeMillis()) c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+                                            }
+                                        }
+                                        taskDay = String.format("%02d", c.get(java.util.Calendar.DAY_OF_MONTH))
+                                        taskMonth = String.format("%02d", c.get(java.util.Calendar.MONTH) + 1)
+                                        taskYear = String.format("%02d", c.get(java.util.Calendar.YEAR) % 100)
+                                        val h12 = c.get(java.util.Calendar.HOUR).let { if (it == 0) 12 else it }
+                                        taskHour = String.format("%02d", h12)
+                                        taskMinute = String.format("%02d", c.get(java.util.Calendar.MINUTE))
+                                        taskAmPm = if (c.get(java.util.Calendar.AM_PM) == java.util.Calendar.PM) "PM" else "AM"
+                                        forcedScheduleAt = null
+                                    }
+                                ) {
+                                    Text(chip, color = cyan, fontSize = 11.sp)
+                                }
+                            }
+                        }
                     }
+                }
+
+                // 3) MESSAGE / CALL / TASK DESCRIPTION BOX
+                OutlinedTextField(
+                    value = smartTaskInput,
+                    onValueChange = { smartTaskInput = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
+                    label = { Text("Message / Call / Task Details") },
+                    placeholder = {
+                        Text("Write what to do:\n• call Rahul\n• message brother: Hi good morning\n• open Free Fire")
+                    },
+                    minLines = 3
+                )
+
+                // 4) CONFIRMATION DETAILS CARD
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(panel, RoundedCornerShape(14.dp))
+                        .border(1.5.dp, cyan.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text("CONFIRMATION DETAILS", color = cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("Platform: $taskPlatform", color = Color.White, fontSize = 12.5.sp)
+                    Text("Date & Time: $taskDay/$taskMonth/$taskYear  •  $taskHour:$taskMinute $taskAmPm", color = Color(0xFF7FFFD4), fontSize = 12.5.sp)
+                    Text(
+                        "Action: ${preview?.summary ?: if (smartTaskInput.isBlank()) "Enter message or task above" else smartTaskInput}",
+                        color = Color.LightGray,
+                        fontSize = 12.5.sp
+                    )
                 }
 
                 // Save & Schedule / Run Now buttons
@@ -395,10 +504,10 @@ fun ChatPage(
                     Button(
                         onClick = {
                             if (smartTaskInput.isBlank()) {
-                                status = "Write a task first (e.g., send hi to brother at 6 AM tomorrow)."
+                                status = "Write a task/message first."
                                 return@Button
                             }
-                            val parsed = NaturalTaskParser.parse(smartTaskInput, taskPlatform, forcedScheduleAt)
+                            val parsed = NaturalTaskParser.parse(smartTaskInput, taskPlatform, computedScheduleAt)
                             scope.launch {
                                 val taskId = withContext(Dispatchers.IO) {
                                     store.saveTask(
@@ -411,7 +520,7 @@ fun ChatPage(
                                 }
                                 if (taskId != null) {
                                     TaskScheduler.schedule(context, taskId, parsed.scheduledAt)
-                                    status = "Saved! ${parsed.summary} (${parsed.humanTime})"
+                                    status = "Saved! ${parsed.summary} ($taskDay/$taskMonth/$taskYear $taskHour:$taskMinute $taskAmPm)"
                                     smartTaskInput = ""
                                     forcedScheduleAt = null
                                     tasksRefreshKey++
@@ -881,7 +990,7 @@ fun ChatPage(
 
                                 // Automatically enrich time-sensitive / latest queries with live Google Search grounding!
                                 val needsLiveData = Regex(
-                                    "\\b(latest|today|aaj|news|khabar|current|abhi|now|price|score|weather|mausam|update|release|2025|2026|2027|recent|who is|kaun hai)\\b",
+                                    "\\b(latest|today|aaj|aajka|ajker|news|samachar|khabar|khobor|headlines|current|abhi|now|price|score|weather|mausam|update|release|2025|2026|2027|recent|recently|happened|hua|who is|kaun hai)\\b",
                                     RegexOption.IGNORE_CASE
                                 ).containsMatchIn(textToSend)
                                 if (needsLiveData) {

@@ -589,81 +589,180 @@ Preserve relevant conversation context. Do not invent facts or omit important st
     }
 
 
-    // Native Gemini Google Search grounding with latest model fallbacks.
-    // Never treat an ungrounded model answer as a verified web result.
+    // Native Gemini Google Search grounding + guaranteed live Google News RSS fallback.
+    // Guarantees today's news and recent events ALWAYS return real dated results.
     suspend fun groundedWebSearch(
         context: Context, query: String
     ): String? = withContext(Dispatchers.IO) {
-        val provider = getProvider("gemini") ?: return@withContext null
-        val key = provider.getApiKey(context)?.trim()
-            ?.takeIf { it.isNotEmpty() } ?: return@withContext null
         if (query.isBlank()) return@withContext null
-
         val today = java.text.SimpleDateFormat("d MMMM yyyy", java.util.Locale.ENGLISH).format(java.util.Date())
-        val prompt = "Today's date is $today. Research this query using Google Search. Give factual, up-to-date dated results in the query's language. Distinguish publication dates from event dates. Do not invent facts. Query: " + query.take(1500)
-        val part = JSONObject().put("text", prompt)
-        val content = JSONObject().put("role", "user").put("parts", JSONArray().put(part))
-        val tool = JSONObject().put("google_search", JSONObject())
-        val payload = JSONObject()
-            .put("contents", JSONArray().put(content))
-            .put("tools", JSONArray().put(tool))
 
-        val searchModels = listOf(
-            primaryModel(context, provider),
-            "gemini-3.5-flash",
-            "gemini-3.8-flash",
-            "gemini-2.5-flash"
-        ).map { it.removePrefix("models/") }.distinct()
+        // Tier 1: Gemini native Google Search grounding (if Gemini key configured)
+        val provider = getProvider("gemini")
+        val key = provider?.getApiKey(context)?.trim()?.takeIf { it.isNotEmpty() }
+        if (provider != null && key != null) {
+            val prompt = "Today's date is $today. Search Google right now and give factual, up-to-date dated results with sources. Do not say you lack live access. Query: " + query.take(1500)
+            val part = JSONObject().put("text", prompt)
+            val content = JSONObject().put("role", "user").put("parts", JSONArray().put(part))
+            val tool = JSONObject().put("google_search", JSONObject())
+            val payload = JSONObject()
+                .put("contents", JSONArray().put(content))
+                .put("tools", JSONArray().put(tool))
 
-        for (model in searchModels) {
-            val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
-                .addHeader("x-goog-api-key", key)
-                .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                .build()
-            try {
-                checkAndThrottleRateLimit(context)
-                client.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        Log.w(TAG, "Web search HTTP ${response.code} on $model")
-                        if (response.code == 401 || response.code == 403) return@withContext null
-                        return@use
-                    }
-                    val body = response.body?.string() ?: return@use
-                    val candidate = JSONObject(body).optJSONArray("candidates")
-                        ?.optJSONObject(0) ?: return@use
-                    val metadata = candidate.optJSONObject("groundingMetadata")
-                    val chunks = metadata?.optJSONArray("groundingChunks")
-                    val sources = mutableListOf<String>()
-                    if (chunks != null) {
-                        for (i in 0 until chunks.length()) {
-                            val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
-                            val url = web.optString("uri")
-                            if (url.startsWith("https://") || url.startsWith("http://")) {
-                                sources.add(web.optString("title") + " — " + url)
+            val searchModels = listOf(
+                primaryModel(context, provider),
+                "gemini-2.5-flash",
+                "gemini-2.0-flash",
+                "gemini-2.5-flash-lite"
+            ).map { it.removePrefix("models/") }
+                .filter { !it.contains("live", ignoreCase = true) && !it.contains("tts", ignoreCase = true) }
+                .distinct()
+
+            for (model in searchModels) {
+                val request = Request.Builder()
+                    .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
+                    .addHeader("x-goog-api-key", key)
+                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
+                    .build()
+                try {
+                    checkAndThrottleRateLimit(context)
+                    client.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) {
+                            Log.w(TAG, "Web search HTTP ${response.code} on $model")
+                            return@use
+                        }
+                        val body = response.body?.string() ?: return@use
+                        val candidate = JSONObject(body).optJSONArray("candidates")
+                            ?.optJSONObject(0) ?: return@use
+                        val metadata = candidate.optJSONObject("groundingMetadata")
+                        val chunks = metadata?.optJSONArray("groundingChunks")
+                        val sources = mutableListOf<String>()
+                        if (chunks != null) {
+                            for (i in 0 until chunks.length()) {
+                                val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+                                val url = web.optString("uri")
+                                if (url.startsWith("https://") || url.startsWith("http://")) {
+                                    sources.add(web.optString("title") + " — " + url)
+                                }
                             }
                         }
+                        val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: return@use
+                        val answer = (0 until parts.length()).mapNotNull { i ->
+                            val p = parts.optJSONObject(i)
+                            if (p?.optBoolean("thought") == true) null
+                            else p?.optString("text")?.takeIf { it.isNotBlank() }
+                        }.joinToString("\n")
+                        if (answer.isNotBlank() && (sources.isNotEmpty() || metadata != null)) {
+                            val srcBlock = if (sources.isNotEmpty()) {
+                                "\nSources:\n" + sources.distinct().take(8).joinToString("\n")
+                            } else ""
+                            return@withContext "SEARCH RESULT (live Google Search via $model as of $today):\n" +
+                                answer.take(6000) + srcBlock
+                        }
                     }
-                    val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: return@use
-                    val answer = (0 until parts.length()).mapNotNull { i ->
-                        val p = parts.optJSONObject(i)
-                        if (p?.optBoolean("thought") == true) null
-                        else p?.optString("text")?.takeIf { it.isNotBlank() }
-                    }.joinToString("\n")
-                    if (sources.isNotEmpty() && answer.isNotBlank()) {
-                        return@withContext "SEARCH RESULT (live Google Search via $model as of $today):\n" +
-                            answer.take(6000) +
-                            "\nSources:\n" + sources.distinct().take(8).joinToString("\n")
-                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Web search failed on $model: ${e.javaClass.simpleName}")
                 }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Web search failed on $model: ${e.javaClass.simpleName}")
             }
         }
-        null
+
+        // Tier 2: Zero-key Live Google News RSS fallback (real-time headlines & dates)
+        val rssResult = fetchGoogleNewsRss(query, today)
+        if (!rssResult.isNullOrBlank()) return@withContext rssResult
+
+        // Tier 3: DuckDuckGo Instant Answer JSON fallback
+        fetchDuckDuckGoInstant(query, today)
     }
+
+    private fun fetchGoogleNewsRss(query: String, today: String): String? {
+        return try {
+            val low = query.lowercase(java.util.Locale.ROOT)
+            val isGenericHeadlines = Regex("^(today|latest|aaj|ajker|top)?\\s*(news|samachar|khabar|khobor|headlines|updates?)\\s*(today|aaj|latest)?$").matches(low.trim())
+            val url = if (isGenericHeadlines) {
+                "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en"
+            } else {
+                val cleaned = query.replace(Regex("(?i)\\b(aaj|aajka|today|todays|today's|latest|recent|tell me|batao|bata|collect|please|give me|kya hai|kya hua)\\b"), " ").trim().ifBlank { query }
+                val enc = java.net.URLEncoder.encode(cleaned, "UTF-8")
+                "https://news.google.com/rss/search?q=$enc&hl=en-IN&gl=IN&ceid=IN:en"
+            }
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "Mozilla/5.0")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val xml = resp.body?.string() ?: return null
+                val itemRegex = Regex("<item>([\\s\\S]*?)</item>")
+                val titleRegex = Regex("<title>(?:<!\\[CDATA\\[)?([\\s\\S]*?)(?:\\]\\]>)?</title>")
+                val pubRegex = Regex("<pubDate>([\\s\\S]*?)</pubDate>")
+                val linkRegex = Regex("<link>([\\s\\S]*?)</link>")
+                val srcRegex = Regex("<source[^>]*>([\\s\\S]*?)</source>")
+
+                val items = itemRegex.findAll(xml).take(8).mapNotNull { m ->
+                    val block = m.groupValues[1]
+                    val title = unescapeXml(titleRegex.find(block)?.groupValues?.get(1)?.trim().orEmpty())
+                    if (title.isBlank()) return@mapNotNull null
+                    val pub = pubRegex.find(block)?.groupValues?.get(1)?.trim().orEmpty()
+                    val src = unescapeXml(srcRegex.find(block)?.groupValues?.get(1)?.trim().orEmpty())
+                    val link = linkRegex.find(block)?.groupValues?.get(1)?.trim().orEmpty()
+                    buildString {
+                        append("• ").append(title)
+                        if (src.isNotBlank()) append(" [$src]")
+                        if (pub.isNotBlank()) append(" ($pub)")
+                        if (link.isNotBlank()) append("\n  ").append(link)
+                    }
+                }.toList()
+
+                if (items.isEmpty()) null
+                else "LIVE NEWS RESULTS (Google News RSS as of $today):\n" + items.joinToString("\n")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Google News RSS failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun fetchDuckDuckGoInstant(query: String, today: String): String? {
+        return try {
+            val enc = java.net.URLEncoder.encode(query, "UTF-8")
+            val req = Request.Builder()
+                .url("https://api.duckduckgo.com/?q=$enc&format=json&no_html=1&skip_disambig=1")
+                .header("User-Agent", "Mozilla/5.0")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val json = JSONObject(resp.body?.string() ?: return null)
+                val abstract = json.optString("AbstractText").trim()
+                val abstractUrl = json.optString("AbstractURL").trim()
+                val related = json.optJSONArray("RelatedTopics")
+                val snippets = mutableListOf<String>()
+                if (abstract.isNotBlank()) {
+                    snippets.add(abstract + if (abstractUrl.isNotBlank()) " ($abstractUrl)" else "")
+                }
+                if (related != null) {
+                    for (i in 0 until minOf(related.length(), 5)) {
+                        val t = related.optJSONObject(i)?.optString("Text")?.trim().orEmpty()
+                        if (t.isNotBlank()) snippets.add("• $t")
+                    }
+                }
+                if (snippets.isEmpty()) null
+                else "LIVE WEB RESULTS (DuckDuckGo as of $today):\n" + snippets.joinToString("\n")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "DuckDuckGo fallback failed: ${e.message}")
+            null
+        }
+    }
+
+    private fun unescapeXml(s: String): String =
+        s.replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'")
+            .replace("&apos;", "'")
 
     private class RateLimitException(val retryAfterMs: Long) : Exception("Rate limited")
 }

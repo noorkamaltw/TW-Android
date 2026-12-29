@@ -101,8 +101,14 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
   • Diagnostics & Terminal: execute_shell_command, get_system_diagnostics, clear_app_data
   • Telecom & Notifications: get_recent_notifications, reply_notification, read_latest_otp, make_phone_call, make_whatsapp_call (supports WhatsApp & WhatsApp Business), make_imo_call, send_whatsapp_message, search_contacts, send_sms
 
-5. LATEST DATA & WEB SEARCH:
-- For any current, latest, today, news, price, score, weather, release, or post-2024 question, ALWAYS call web_search(query) FIRST and answer strictly from the returned search evidence.
+5. LATEST DATA, LIVE NEWS & WEB SEARCH:
+- YOU DO HAVE LIVE INTERNET & NEWS ACCESS via the web_search(query) tool!
+- NEVER say "I don't have live access", "mere paas live access nahi hai", or "my knowledge cutoff is 2024".
+- For ANY current, latest, today's news, samachar, khabar, recent events, price, score, weather, release, or post-2024 question, ALWAYS call web_search(query) FIRST and present the returned dated headlines/facts clearly.
+
+5b. VOICE TASK SCHEDULING (CONNECTED TO APP TASK TAB & MEMORY):
+- When Sir asks to schedule a future action or reminder (e.g. "kal 2 baje Rahul ko call karna", "tomorrow 6 AM WhatsApp brother hi", "in 15 min SMS Dad: reached"), ALWAYS call schedule_task(...) immediately so it saves into the TASK tab AND sets an exact AlarmManager wake-up!
+- Use list_scheduled_tasks() when Sir asks what tasks are scheduled, and cancel_scheduled_task(task_id_or_keyword) when Sir asks to cancel one.
 
 6. CASUAL CONVERSATION & INTELLECTUAL INQUIRIES:
 - When Sir seeks advice, asks scientific questions, or chats casually:
@@ -1637,6 +1643,56 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
                         put("description", "Optional customized message text; leave blank to send the auto-drafted reply.")
                     })
                 })
+            })
+        })
+
+        // 46. Voice Task Scheduler — connects voice commands directly to the TASK tab & exact AlarmManager
+        fns.put(JSONObject().apply {
+            put("name", "schedule_task")
+            put("description", "Save and schedule a future task/reminder/call/message directly into TW's Task scheduler from voice commands (e.g. 'kal 2 baje Rahul ko call karna', 'tomorrow 6 am WhatsApp brother hi').")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("task_text", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Natural language description of the task, target contact, and message (e.g. 'call Rahul' or 'message brother hi')")
+                    })
+                    put("platform", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Platform/app: 'Auto', 'Phone', 'SMS', 'WhatsApp', 'WhatsApp Business', 'IMO', or any installed app name")
+                    })
+                    put("date_ddmmyy", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Optional explicit date in DD/MM/YY format (e.g. '31/12/26'). Leave blank to auto-parse from task_text.")
+                    })
+                    put("time_hhmm_ampm", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Optional explicit time like '02:00 PM' or '06:30 AM'. Leave blank to auto-parse from task_text.")
+                    })
+                })
+                put("required", JSONArray().put("task_text"))
+            })
+        })
+        fns.put(JSONObject().apply {
+            put("name", "list_scheduled_tasks")
+            put("description", "List upcoming and recent scheduled tasks saved in TW's Task tab.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject())
+            })
+        })
+        fns.put(JSONObject().apply {
+            put("name", "cancel_scheduled_task")
+            put("description", "Cancel a pending scheduled task by its keyword or contact name.")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("query", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Task ID or contact/keyword to match the pending task")
+                    })
+                })
+                put("required", JSONArray().put("query"))
             })
         })
 
