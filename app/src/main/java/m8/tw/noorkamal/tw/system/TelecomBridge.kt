@@ -63,6 +63,57 @@ object TelecomBridge {
         return if (digits.length == 10 && digits.first() in '6'..'9') "91$digits" else digits
     }
 
+    private fun normalizeCompact(value: String): String =
+        value.lowercase(Locale.ROOT).filter { it.isLetterOrDigit() }
+
+    private fun levenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        val dp = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            var prev = dp[0]
+            dp[0] = i
+            for (j in 1..b.length) {
+                val tmp = dp[j]
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                dp[j] = minOf(dp[j] + 1, dp[j - 1] + 1, prev + cost)
+                prev = tmp
+            }
+        }
+        return dp[b.length]
+    }
+
+    private fun contactSimilarity(query: String, name: String): Double {
+        val qCompact = normalizeCompact(query)
+        val nCompact = normalizeCompact(name)
+        if (qCompact.isEmpty() || nCompact.isEmpty()) return 0.0
+        if (qCompact == nCompact) return 1.0
+        if (nCompact.contains(qCompact) || qCompact.contains(nCompact)) {
+            val ratio = minOf(qCompact.length, nCompact.length).toDouble() / maxOf(qCompact.length, nCompact.length)
+            return 0.78 + 0.20 * ratio
+        }
+        val dist = levenshtein(qCompact, nCompact)
+        val maxLen = maxOf(qCompact.length, nCompact.length).toDouble()
+        val charSim = (1.0 - dist / maxLen).coerceAtLeast(0.0)
+
+        // Token-level match (helps "sayedulamin" vs "Sayedul Amin" and partial names)
+        val qTokens = normalizeContactText(query).split(" ").filter { it.length >= 2 }
+        val nTokens = normalizeContactText(name).split(" ").filter { it.length >= 2 }
+        var tokenHits = 0.0
+        if (qTokens.isNotEmpty() && nTokens.isNotEmpty()) {
+            for (qt in qTokens) {
+                val best = nTokens.maxOfOrNull { nt ->
+                    val d = levenshtein(qt, nt)
+                    1.0 - d / maxOf(qt.length, nt.length).toDouble()
+                } ?: 0.0
+                if (best >= 0.65) tokenHits += best
+            }
+            tokenHits /= qTokens.size
+        }
+        return maxOf(charSim, tokenHits * 0.95)
+    }
+
     fun searchContacts(context: Context, query: String): List<ContactRecord> {
         if (query.isBlank()) return emptyList()
 
@@ -78,34 +129,43 @@ object TelecomBridge {
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                 ContactsContract.CommonDataKinds.Phone.NUMBER
             )
-            val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
-            val selectionArgs = arrayOf("%${query.trim()}%")
-            val matches = mutableListOf<ContactRecord>()
 
+            // Load phonebook so fuzzy / pronunciation / no-space matches ("sayedulamin" -> "Sayedul Amin") ALWAYS work!
+            val all = mutableListOf<ContactRecord>()
             context.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
                 projection,
-                selection,
-                selectionArgs,
+                null,
+                null,
                 "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} COLLATE NOCASE ASC"
             )?.use { cursor ->
                 val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
                 val numberIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-
                 while (cursor.moveToNext()) {
                     val name = cursor.getString(nameIdx)?.trim().orEmpty()
                     val number = cursor.getString(numberIdx)?.trim().orEmpty()
                     if (name.isNotBlank() && number.isNotBlank()) {
-                        matches.add(ContactRecord(name, number))
+                        all.add(ContactRecord(name, number))
                     }
                 }
             }
 
-            val unique = matches.distinctBy { normalizePhoneNumber(it.phoneNumber) }
-            val exactName = normalizeContactText(query)
-            val exactMatches = unique.filter { normalizeContactText(it.name) == exactName }
+            val unique = all.distinctBy { "${normalizeCompact(it.name)}|${normalizePhoneNumber(it.phoneNumber)}" }
+            val qCompact = normalizeCompact(query)
 
-            return (if (exactMatches.isNotEmpty()) exactMatches else unique).take(20)
+            // 1) Exact or space-stripped exact match ("sayedulamin" == "Sayedul Amin")
+            val exact = unique.filter { normalizeCompact(it.name) == qCompact }
+            if (exact.isNotEmpty()) return exact.distinctBy { normalizePhoneNumber(it.phoneNumber) }.take(10)
+
+            // 2) Scored fuzzy + pronunciation + substring matches
+            val scored = unique
+                .map { it to contactSimilarity(query, it.name) }
+                .filter { it.second >= 0.48 }
+                .sortedByDescending { it.second }
+                .map { it.first }
+                .distinctBy { normalizePhoneNumber(it.phoneNumber) }
+
+            return scored.take(12)
         } catch (e: Exception) {
             Log.e(TAG, "Error searching contacts for '$query'", e)
             return emptyList()
@@ -128,13 +188,20 @@ object TelecomBridge {
             return null to if (noPerm) {
                 "Contacts permission allow karein (Android OS requirement) ya phone number bol kar call/message karein."
             } else {
-                "Contact '$target' phonebook me nahi mila."
+                "Contact '$target' phonebook me nahi mila. Koi related contact bhi match nahi hua."
             }
         }
-        if (contacts.size > 1) {
-            return null to "Multiple contacts mile '$target': ${describeContactChoices(contacts)}. Exact naam batayein."
+        val qCompact = normalizeCompact(target)
+        val exact = contacts.filter { normalizeCompact(it.name) == qCompact }
+        if (exact.size == 1) return exact.single() to null
+        if (contacts.size == 1 && contactSimilarity(target, contacts.single().name) >= 0.72) {
+            return contacts.single() to null
         }
-        return contacts.single() to null
+        if (contacts.size == 1) {
+            val only = contacts.single()
+            return null to "Exact match '$target' nahi mila, lekin related contact mila: ${only.name} (${only.phoneNumber}). Kya ise call/message karun?"
+        }
+        return null to "Related contacts mile '$target' ke liye: ${describeContactChoices(contacts)}. Kisko call/message karna hai?"
     }
 
     /** Places a phone call immediately (uses CALL_PHONE or Shizuku, else opens dialer). */
@@ -239,16 +306,12 @@ object TelecomBridge {
             val service = AutoAgentService.instance
                 ?: return "$appLabel chat khol diya (${contact.name}) — message type ready hai. Auto-send ke liye Accessibility ON rakhein."
 
-            // Fast polling: click Send button as soon as chat renders (up to 3.6s)
-            val deadline = System.currentTimeMillis() + 3600L
+            // Fast multi-strategy polling: click Send button as soon as chat renders (up to 4.5s)
+            val deadline = System.currentTimeMillis() + 4500L
             while (System.currentTimeMillis() < deadline) {
-                kotlinx.coroutines.delay(220)
+                kotlinx.coroutines.delay(180)
                 val nodes = UiTreeExtractor.extractFromRoots(service.getAllWindowRoots())
-                val sendBtn = nodes.firstOrNull { n ->
-                    val lbl = n.text.ifEmpty { n.contentDescription }.trim().lowercase(Locale.ROOT)
-                    (lbl == "send" || lbl.startsWith("send ") || lbl == "भेजें") &&
-                        (n.clickable || n.className.contains("ImageButton") || n.className.contains("Button"))
-                }
+                val sendBtn = findWhatsAppSendButton(nodes, service.getScreenWidth())
                 if (sendBtn != null && service.clickNode(sendBtn.nodeInfo)) {
                     return "✅ $appLabel par ${contact.name} ko message bhej diya."
                 }
@@ -258,6 +321,39 @@ object TelecomBridge {
             Log.e(TAG, "$appLabel send failed", e)
             "❌ $appLabel message error: ${e.message}"
         }
+    }
+
+    private fun findWhatsAppSendButton(
+        nodes: List<UiTreeExtractor.UiNode>,
+        screenWidth: Int
+    ): UiTreeExtractor.UiNode? {
+        // Strategy 1: Exact label / content description (English, Hindi, Bangla)
+        nodes.firstOrNull { n ->
+            val lbl = n.text.ifEmpty { n.contentDescription }.trim().lowercase(Locale.ROOT)
+            (lbl == "send" || lbl == "send message" || lbl.startsWith("send ") || lbl == "भेजें" || lbl == "পাঠান") &&
+                (n.clickable || n.className.contains("ImageButton") || n.className.contains("Button"))
+        }?.let { return it }
+
+        // Strategy 2: View resource ID ending with ":id/send" (official WhatsApp / Business ID)
+        nodes.firstOrNull { n ->
+            val resId = runCatching { n.nodeInfo.viewIdResourceName.orEmpty().lowercase(Locale.ROOT) }.getOrDefault("")
+            resId.endsWith(":id/send") && n.nodeInfo.isEnabled
+        }?.let { return it }
+
+        // Strategy 3: Clickable ImageButton directly to the RIGHT of the chat input EditText
+        val inputBox = nodes.lastOrNull { it.editable }
+        if (inputBox != null) {
+            val iy = inputBox.bounds.centerY()
+            val candidate = nodes
+                .filter {
+                    (it.clickable || it.className.contains("ImageButton")) &&
+                        it.bounds.centerX() > (screenWidth * 0.72f).toInt() &&
+                        kotlin.math.abs(it.bounds.centerY() - iy) < 160
+                }
+                .maxByOrNull { it.bounds.centerX() }
+            if (candidate != null) return candidate
+        }
+        return null
     }
 
     /**

@@ -414,18 +414,21 @@ Do not claim that an action was completed unless it was actually completed.
 Preserve relevant conversation context. Do not invent facts or omit important steps.
 """.trimIndent()
 
-        val systemIndex = workingMessages.indexOfFirst { it["role"] == "system" }
-        if (systemIndex >= 0) {
-            val existing = workingMessages[systemIndex]["content"].orEmpty()
-            workingMessages[systemIndex] = workingMessages[systemIndex].toMutableMap().apply {
-                put("content", existing + "\n\n" + professionalInstruction)
+        // Merge ALL system messages into ONE single system message at index 0
+        // (Groq / Gemini / OpenRouter drop or ignore duplicate system messages!).
+        val mergedSystemParts = mutableListOf(professionalInstruction)
+        val nonSystemMessages = mutableListOf<Map<String, String>>()
+        for (msg in workingMessages) {
+            if (msg["role"] == "system") {
+                val c = msg["content"].orEmpty().trim()
+                if (c.isNotEmpty()) mergedSystemParts.add(c)
+            } else {
+                nonSystemMessages.add(msg)
             }
-        } else {
-            workingMessages.add(
-                0,
-                mapOf("role" to "system", "content" to professionalInstruction)
-            )
         }
+        workingMessages.clear()
+        workingMessages.add(mapOf("role" to "system", "content" to mergedSystemParts.joinToString("\n\n")))
+        workingMessages.addAll(nonSystemMessages)
 
         val fullAnswer = StringBuilder()
         var continuationCount = 0

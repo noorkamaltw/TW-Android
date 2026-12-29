@@ -52,8 +52,23 @@ object TaskScheduler {
             } else true
 
             if (canExact) {
-                am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, scheduledAt, pi)
-                Log.i(TAG, "Exact alarm scheduled for task $id at $scheduledAt")
+                // setAlarmClock() wakes device reliably on the exact minute even in deep Doze / OEM battery savers!
+                val showIntent = PendingIntent.getActivity(
+                    context,
+                    id.hashCode(),
+                    Intent(context, m8.tw.noorkamal.tw.MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    },
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+                try {
+                    val info = AlarmManager.AlarmClockInfo(scheduledAt, showIntent)
+                    am.setAlarmClock(info, pi)
+                    Log.i(TAG, "AlarmClock scheduled for task $id at $scheduledAt")
+                } catch (_: Exception) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, scheduledAt, pi)
+                    Log.i(TAG, "Exact alarm scheduled for task $id at $scheduledAt")
+                }
             } else {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, scheduledAt, pi)
                 Log.w(TAG, "Exact alarm unavailable; used setAndAllowWhileIdle for $id")

@@ -1064,24 +1064,27 @@ fun ChatPage(
                                     promptMessages.add(0, mapOf("role" to "system", "content" to personaBlock))
                                 }
 
-                                // Automatically enrich time-sensitive / latest queries with live Google Search grounding!
+                                // Automatically enrich time-sensitive / latest queries with live Google Search + News RSS!
                                 val needsLiveData = Regex(
-                                    "\\b(latest|today|aaj|aajka|ajker|news|samachar|khabar|khobor|headlines|current|abhi|now|price|score|weather|mausam|update|release|2025|2026|2027|recent|recently|happened|hua|who is|kaun hai)\\b",
+                                    "\\b(latest|today|todays|today's|aaj|aajka|ajker|news|samachar|khabar|khobor|headlines|current|abhi|now|price|gold|score|match|cricket|ipl|weather|mausam|update|updates|release|version|2025|2026|2027|recent|recently|happened|hua|won|winner|who is|kaun hai|kya chal)\\b",
                                     RegexOption.IGNORE_CASE
                                 ).containsMatchIn(textToSend)
-                                if (needsLiveData) {
-                                    val webEvidence = GroqApiClient.groundedWebSearch(context, textToSend)
-                                    if (!webEvidence.isNullOrBlank()) {
-                                        promptMessages.add(
-                                            0,
-                                            mapOf("role" to "system", "content" to "Use this verified live web search data to answer accurately and cite sources:\n$webEvidence")
+                                val webEvidence = if (needsLiveData) {
+                                    GroqApiClient.groundedWebSearch(context, textToSend)
+                                } else null
+                                if (!webEvidence.isNullOrBlank()) {
+                                    promptMessages.add(
+                                        0,
+                                        mapOf(
+                                            "role" to "system",
+                                            "content" to "LIVE WEB DATA (verified right now — answer directly from this and NEVER say you lack live access):\n$webEvidence"
                                         )
-                                    }
+                                    )
                                 }
 
                                 val reply = GroqApiClient.groqFirstChat(
                                     context, promptMessages
-                                )
+                                ) ?: webEvidence
 
                                 if (!sending) return@launch
 

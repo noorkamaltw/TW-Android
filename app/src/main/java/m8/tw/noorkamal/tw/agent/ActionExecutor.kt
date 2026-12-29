@@ -420,10 +420,26 @@ object ActionExecutor {
         return try {
             val finalUrl = if (url.startsWith("http://") || url.startsWith("https://")) url
                            else "https://$url"
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(finalUrl))
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
-            "✅ URL khola: $finalUrl"
+            val uri = Uri.parse(finalUrl)
+            val host = uri.host?.lowercase().orEmpty()
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            // Force native YouTube app instead of redirecting to web browser!
+            if (host.contains("youtube.com") || host.contains("youtu.be")) {
+                val ytPkg = if (host.startsWith("music.")) "com.google.android.apps.youtube.music" else "com.google.android.youtube"
+                if (context.packageManager.getLaunchIntentForPackage(ytPkg) != null) {
+                    intent.setPackage(ytPkg)
+                }
+            }
+            try {
+                context.startActivity(intent)
+            } catch (_: Exception) {
+                // Fallback without package if deep link scheme wasn't accepted
+                val fallback = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(fallback)
+            }
+            "✅ Opened: $finalUrl"
         } catch (e: Exception) {
             "❌ URL nahi khul paya: ${e.message}"
         }
@@ -485,7 +501,8 @@ object ActionExecutor {
         val fastPackage = when (query) {
             "whatsapp", "wa", "watsapp" -> "com.whatsapp"
             "whatsappbusiness", "businesswhatsapp", "wabusiness", "w4b" -> "com.whatsapp.w4b"
-            "youtube", "yt" -> "com.google.android.youtube"
+            "youtube", "yt", "youtubeapp" -> "com.google.android.youtube"
+            "youtubemusic", "ytmusic" -> "com.google.android.apps.youtube.music"
             "chrome", "browser" -> "com.android.chrome"
             "telegram", "tg" -> "org.telegram.messenger"
             "instagram", "insta", "ig" -> "com.instagram.android"
@@ -498,10 +515,15 @@ object ActionExecutor {
         }
         if (fastPackage != null) {
             val direct = pm.getLaunchIntentForPackage(fastPackage)
+                ?: if (fastPackage == "com.google.android.youtube") {
+                    Intent(Intent.ACTION_VIEW, Uri.parse("vnd.youtube://")).setPackage(fastPackage)
+                } else null
             if (direct != null) {
                 direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(direct)
-                return "✅ '$appName' khol diya"
+                runCatching {
+                    context.startActivity(direct)
+                    return "✅ '$appName' opened natively."
+                }
             }
         }
 
