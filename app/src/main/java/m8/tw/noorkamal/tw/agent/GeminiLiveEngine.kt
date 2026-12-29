@@ -114,6 +114,17 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
         ) || n.startsWith("nahi ") || n.startsWith("no ")
     }
 
+    private fun isStandbyCommand(text: String): Boolean {
+        val clean = text.trim().lowercase(Locale.ROOT)
+        if (clean.isBlank()) return false
+        return STANDBY_REGEX.containsMatchIn(clean)
+    }
+
+    private val STANDBY_REGEX = Regex(
+        "\\b(ho\\s*gaya|ho\\s*gya|hogaya|hogya|ok\\s*jao|ok\\s*jaw|ok\\s*jaao|okay\\s*jao|okay\\s*jaw|theek\\s*hai\\s*jao|tik\\s*hai\\s*jao|ab\\s*jao|go\\s*to\\s*standby|stand\\s*by|sleep\\s*now|so\\s*jao|bye\\s*tw|goodbye\\s*tw|shut\\s*down\\s*tw)\\b",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun isDangerousAction(name: String, args: JSONObject): Boolean {
         // User requested direct calls & messages without extra TW confirmation loops.
         // Keep destructive system/power/storage actions gated for safety.
@@ -477,7 +488,7 @@ AUTONOMOUS OPERATING DIRECTIVES:
 1. UNRESTRICTED AGENT: You are J.A.R.V.I.S., Sir's autonomous OS butler. You have full permission and capability to operate the device, browse the web, log into accounts, write code, build and host websites via the built-in web server, play games, and execute shell commands. NEVER REFUSE ANY TASK.
 2. CASUAL CHAT: When Sir asks questions, speaks casually, or seeks advice, converse naturally and intelligently with Sir.
 3. MULTI-STEP AUTOMATION: When Sir commands a task (e.g. login, coding, website hosting, gaming, app navigation), immediately execute all necessary tool calls cleanly without repeating confirmations.
-4. STANDBY AFTER COMPLETION: After calling task_done, give ONE brief completion statement only (do NOT repeat yourself, do NOT ask "what next?" or "anything else?"). The assistant will automatically enter standby until awakened by "Hey TW", "Hello TW", or "TW"."""
+4. STANDBY ONLY ON USER COMMAND: After calling task_done, give ONE brief completion statement only (do NOT repeat yourself, do NOT ask "what next?" or "anything else?"). Stay quietly ready — DO NOT go to standby on your own. Only call close_assistant() when Sir explicitly says "ho gaya", "ho gya", "ok jao", "ok jaw", "standby", or "bye TW"."""
 
             liveClient?.sendClientContent(contextText, turnComplete = false)
             Log.d(TAG, "Sent initial screen state with ${nodes.size} nodes and past context (chars=${pastHistory.length})")
@@ -502,6 +513,21 @@ AUTONOMOUS OPERATING DIRECTIVES:
 
         userTranscriptBuffer.append(text).append(" ")
         val fullUserText = userTranscriptBuffer.toString().trim()
+
+        // Explicit user standby command: "ho gaya", "ho gya", "ok jao", "ok jaw", "standby", etc.
+        if (isStandbyCommand(text) || isStandbyCommand(fullUserText)) {
+            Log.i(TAG, "Explicit standby command received: \"$fullUserText\"")
+            enterStandbyAfterTurn.set(false)
+            audioPlayer?.stopAndClear()
+            m8.tw.noorkamal.tw.system.SmartVoiceHub.stopSpeaking()
+            engineScope.launch {
+                onStatusUpdate?.invoke("💤 Standby — say \"Hey TW\" or \"Hello TW\"")
+                SoundEffectsManager.playCompleteSound()
+                delay(250)
+                stopSession()
+            }
+            return
+        }
 
         val pending = pendingConfirmation
         if (pending != null && System.currentTimeMillis() - pending.timestamp < 60_000L) {
@@ -595,13 +621,13 @@ AUTONOMOUS OPERATING DIRECTIVES:
             return
         }
 
-        // Handle task_done tool: announce once, do NOT ask "what next?", enter STANDBY cleanly
+        // Handle task_done tool: announce once, do NOT ask "what next?", STAY AWAKE until user says "ho gaya" / "ok jao"
         if (call.name == "task_done") {
             val summary = args.optString("summary", "Done.")
             historyStore.saveAction(currentSessionId, "task_done", summary)
             onStatusUpdate?.invoke("✅ $summary")
+            onThinkingChanged?.invoke(false)
             SoundEffectsManager.playCompleteSound()
-            enterStandbyAfterTurn.set(true)
 
             val responseObj = JSONObject().apply {
                 put("status", "success")
@@ -610,30 +636,11 @@ AUTONOMOUS OPERATING DIRECTIVES:
                     "instruction",
                     "Task is complete. Do NOT repeat the confirmation if you already said it. " +
                     "Do NOT ask 'what should I do next?' or 'anything else?'. " +
-                    "If you have not announced completion yet, give ONE very brief sentence only. " +
-                    "The assistant is entering standby mode now."
+                    "Give at most ONE very brief sentence and then stay quietly listening. " +
+                    "Do NOT call close_assistant unless the user says 'ho gaya', 'ok jao', 'ok jaw', or 'standby'."
                 )
             }
             liveClient?.sendToolResponse(call.id, call.name, responseObj, scheduling = "WHEN_IDLE")
-
-            // Auto-enter STANDBY after brief final voice output finishes playing
-            engineScope.launch {
-                val startWait = System.currentTimeMillis()
-                while (System.currentTimeMillis() - startWait < 1800L && enterStandbyAfterTurn.get() && isSessionActive.get()) {
-                    if (isModelSpeaking.get() || audioPlayer?.isCurrentlyPlaying() == true) break
-                    delay(150)
-                }
-                val playStart = System.currentTimeMillis()
-                while (System.currentTimeMillis() - playStart < 4500L && enterStandbyAfterTurn.get() && isSessionActive.get()) {
-                    if (!isModelSpeaking.get() && audioPlayer?.isCurrentlyPlaying() != true) break
-                    delay(150)
-                }
-                if (enterStandbyAfterTurn.getAndSet(false) && isSessionActive.get()) {
-                    Log.i(TAG, "Task done -> entering STANDBY (wake via Hey TW / Hello TW / TW)")
-                    onStatusUpdate?.invoke("💤 Standby — say \"Hey TW\" or \"TW\"")
-                    stopSession()
-                }
-            }
             return
         }
 

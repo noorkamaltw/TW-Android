@@ -28,10 +28,11 @@ class WakeWordDetector(
     companion object {
         private const val TAG = "WakeWordDetector"
 
-        // Word-boundary regex so "between", "network", "two", etc. never trigger false wakes.
-        // Matches: "Hey TW", "Hello TW", "Hi TW", "Ok TW", "TW" (and spaced STT variants like "T W").
+        // Matches "Hey TW", "Hello TW", "Hi TW", "Ok TW", "TW", plus common Indian/Bangla STT variants
+        // ("hey tv", "hello tv", "t w", "tea w", "tee w", "hey two", "hello two", "tiwi").
+        // Word boundaries prevent false triggers on words like "between", "network", "twist".
         private val WAKE_REGEX = Regex(
-            "\\b(hey\\s+tw|hello\\s+tw|hi\\s+tw|ok\\s+tw|okay\\s+tw|hey\\s+t\\s+w|hello\\s+t\\s+w|hi\\s+t\\s+w|tw|t\\.w\\.)\\b",
+            "\\b((hey|hello|hi|ok|okay)\\s+(tw|t\\s*w|t\\.w\\.?|tv|t\\s*v|two|tea\\s*w|tee\\s*w|tiwi|t\\s*u)|tw|t\\.w\\.?|t\\s+w|tiwi|tea\\s*w|tee\\s*w)\\b",
             RegexOption.IGNORE_CASE
         )
     }
@@ -42,6 +43,8 @@ class WakeWordDetector(
     private var speechRecognizer: SpeechRecognizer? = null
     private val isListeningActive = AtomicBoolean(false)
     private val isPaused = AtomicBoolean(false)
+    private var useOnDevice = false
+    private var consecutiveErrors = 0
 
     private var restartRunnable: Runnable? = null
 
@@ -70,15 +73,28 @@ class WakeWordDetector(
         }
     }
 
-    fun resume() {
+    fun resume(delayMs: Long = 0L) {
         if (!SecureKeyStore.isWakeWordEnabled(context)) return
         isPaused.set(false)
         cancelPendingRestart()
-        mainHandler.post {
-            if (isListeningActive.get()) {
-                startListeningInternal()
+        if (!isListeningActive.get()) {
+            isListeningActive.set(true)
+            val r = Runnable {
+                if (isListeningActive.get() && !isPaused.get()) {
+                    initRecognizerAndListen()
+                }
+            }
+            restartRunnable = r
+            mainHandler.postDelayed(r, delayMs)
+            return
+        }
+        val r = Runnable {
+            if (isListeningActive.get() && !isPaused.get()) {
+                initRecognizerAndListen()
             }
         }
+        restartRunnable = r
+        mainHandler.postDelayed(r, delayMs)
     }
 
     fun stop() {
@@ -117,7 +133,9 @@ class WakeWordDetector(
         try {
             speechRecognizer?.destroy()
 
-            val recognizer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            // Prefer standard SpeechRecognizer first (most accurate for English/Hindi/Bangla "TW").
+            // Only switch to on-device if explicitly toggled after errors.
+            val recognizer = if (useOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
             ) {
                 Log.d(TAG, "Creating On-Device SpeechRecognizer")
@@ -129,6 +147,7 @@ class WakeWordDetector(
 
             recognizer.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {
+                    consecutiveErrors = 0
                     restoreBeepStreams()
                 }
 
@@ -146,15 +165,38 @@ class WakeWordDetector(
 
                 override fun onError(error: Int) {
                     restoreBeepStreams()
+                    consecutiveErrors++
+                    val recreate = error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                        error == SpeechRecognizer.ERROR_CLIENT ||
+                        error == SpeechRecognizer.ERROR_AUDIO ||
+                        consecutiveErrors >= 4
+
+                    if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT) {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                            useOnDevice = true
+                        }
+                    } else if (useOnDevice && (error == 10 || error == 11 || error == 12 || error == 13)) {
+                        useOnDevice = false
+                    }
+
                     val delay = when (error) {
-                        SpeechRecognizer.ERROR_NO_MATCH -> 200L
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 300L
-                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 800L
+                        SpeechRecognizer.ERROR_NO_MATCH -> 180L
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 220L
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 900L
+                        SpeechRecognizer.ERROR_AUDIO -> 900L
                         SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> 3000L
                         else -> 500L
                     }
-                    Log.d(TAG, "Recognition error ($error), restarting in ${delay}ms")
-                    scheduleRestart(delay)
+                    Log.d(TAG, "Recognition error ($error, recreate=$recreate), restarting in ${delay}ms")
+                    cancelPendingRestart()
+                    if (!isListeningActive.get() || isPaused.get()) return
+                    val r = Runnable {
+                        if (isListeningActive.get() && !isPaused.get()) {
+                            if (recreate) initRecognizerAndListen() else startListeningInternal()
+                        }
+                    }
+                    restartRunnable = r
+                    mainHandler.postDelayed(r, delay)
                 }
 
                 override fun onResults(results: Bundle?) {
@@ -193,12 +235,11 @@ class WakeWordDetector(
 
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-                }
+                // Do NOT force EXTRA_PREFER_OFFLINE — devices without offline packs silently fail.
             }
 
             recognizer.startListening(intent)

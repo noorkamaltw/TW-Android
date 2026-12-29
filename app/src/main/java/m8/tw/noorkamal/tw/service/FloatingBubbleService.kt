@@ -230,7 +230,8 @@ class FloatingBubbleService : Service() {
                     arcReactorView?.setState(ArcReactorView.State.IDLE)
                     animateBubble(false)
                     stopThinkingAnimation()
-                    wakeWordDetector?.resume()
+                    // Give Android AudioRecord HAL time to fully release the mic before restarting WakeWord
+                    wakeWordDetector?.resume(delayMs = 700L)
                 }
             }
         }
