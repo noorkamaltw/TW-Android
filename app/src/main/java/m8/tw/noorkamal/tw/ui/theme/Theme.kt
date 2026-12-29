@@ -1,8 +1,6 @@
 package m8.tw.noorkamal.tw.ui.theme
 
 import android.app.Activity
-import android.os.Build
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -13,44 +11,45 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-private val TWDarkScheme = darkColorScheme(
-    primary = TWPrimary,
-    onPrimary = Color.White,
-    secondary = TWSecondary,
-    onSecondary = Color.Black,
-    tertiary = TWAccent,
-    background = DarkBackground,
-    onBackground = DarkOnSurface,
-    surface = DarkSurface,
-    onSurface = DarkOnSurface,
-    surfaceVariant = DarkSurfaceVariant,
-    onSurfaceVariant = DarkOnSurfaceVariant,
-    error = TWError,
-    onError = Color.White
-)
-
-private val TWLightScheme = lightColorScheme(
-    primary = TWPrimary,
-    onPrimary = Color.White,
-    secondary = TWSecondary,
-    onSecondary = Color.Black,
-    tertiary = TWAccent,
-    background = Color(0xFFF5F5FA),
-    onBackground = Color(0xFF1A1A2E),
-    surface = Color.White,
-    onSurface = Color(0xFF1A1A2E),
-    surfaceVariant = Color(0xFFE8E8F0),
-    onSurfaceVariant = Color(0xFF6B6B8B),
-    error = TWError,
-    onError = Color.White
-)
-
 @Composable
 fun TWTheme(
-    darkTheme: Boolean = true, // Always dark by default for TW
+    darkTheme: Boolean = true,
+    accent: ThemeAccent = TWThemeCatalog.activeAccent,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) TWDarkScheme else TWLightScheme
+    val colorScheme = if (darkTheme) {
+        darkColorScheme(
+            primary = accent.primary,
+            onPrimary = Color.Black,
+            secondary = accent.secondary,
+            onSecondary = Color.Black,
+            tertiary = accent.glow,
+            background = accent.darkBg,
+            onBackground = DarkOnSurface,
+            surface = accent.darkSurface,
+            onSurface = DarkOnSurface,
+            surfaceVariant = DarkSurfaceVariant,
+            onSurfaceVariant = DarkOnSurfaceVariant,
+            error = TWError,
+            onError = Color.White
+        )
+    } else {
+        lightColorScheme(
+            primary = accent.primary,
+            onPrimary = Color.Black,
+            secondary = accent.secondary,
+            onSecondary = Color.Black,
+            tertiary = accent.glow,
+            background = Color(0xFFF4F6FB),
+            onBackground = Color(0xFF141824),
+            surface = Color.White,
+            onSurface = Color(0xFF141824),
+            surfaceVariant = Color(0xFFE6EAF2),
+            onSurfaceVariant = Color(0xFF566075),
+            error = TWError,
+            onError = Color.White
+        )
+    }
 
     val view = LocalView.current
     if (!view.isInEditMode) {

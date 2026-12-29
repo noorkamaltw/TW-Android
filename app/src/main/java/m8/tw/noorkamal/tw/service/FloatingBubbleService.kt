@@ -186,8 +186,10 @@ class FloatingBubbleService : Service() {
                     if (status.startsWith("⚡")) {
                         arcReactorView?.setState(ArcReactorView.State.SPEAKING)
                     } else if (status.startsWith("🗣️")) {
+                        arcReactorView?.syncFromCatalog()
                         arcReactorView?.setState(ArcReactorView.State.LISTENING)
                     } else if (status.startsWith("✅")) {
+                        arcReactorView?.syncFromCatalog()
                         arcReactorView?.setState(ArcReactorView.State.LISTENING)
                         stopThinkingAnimation()
                         if (status.contains("Ho gaya") || status.contains("completed") || status.contains("poora")) {
@@ -195,7 +197,8 @@ class FloatingBubbleService : Service() {
                             vibratePattern(longArrayOf(0, 80, 60, 80))
                         }
                     } else if (status.startsWith("❌") || status.startsWith("⚠️") || status.startsWith("⏹")) {
-                        arcReactorView?.setState(ArcReactorView.State.IDLE)
+                        arcReactorView?.syncFromCatalog()
+                    arcReactorView?.setState(ArcReactorView.State.IDLE)
                         stopThinkingAnimation()
                         vibrateShort()
                     }
@@ -210,9 +213,11 @@ class FloatingBubbleService : Service() {
                     } else {
                         if (geminiLiveEngine?.isRunning() == true) {
                             DashboardChatBridge.updateCoreStatus("LISTENING")
-                            arcReactorView?.setState(ArcReactorView.State.LISTENING)
+                            arcReactorView?.syncFromCatalog()
+                        arcReactorView?.setState(ArcReactorView.State.LISTENING)
                         } else {
-                            arcReactorView?.setState(ArcReactorView.State.IDLE)
+                            arcReactorView?.syncFromCatalog()
+                    arcReactorView?.setState(ArcReactorView.State.IDLE)
                         }
                         stopThinkingAnimation()
                     }
@@ -221,6 +226,7 @@ class FloatingBubbleService : Service() {
             onSessionEnded = {
                 scope.launch(Dispatchers.Main) {
                     DashboardChatBridge.updateCoreStatus("TAP TO INITIALIZE")
+                    arcReactorView?.syncFromCatalog()
                     arcReactorView?.setState(ArcReactorView.State.IDLE)
                     animateBubble(false)
                     stopThinkingAnimation()
@@ -252,6 +258,7 @@ class FloatingBubbleService : Service() {
                 if (mode == SecureKeyStore.ENGINE_GEMINI_LIVE) {
                     if (geminiLiveEngine?.isRunning() != true) {
                         wakeWordDetector?.pause()
+                        arcReactorView?.syncFromCatalog()
                         arcReactorView?.setState(ArcReactorView.State.LISTENING)
                         animateBubble(true)
                         geminiLiveEngine?.startSession()

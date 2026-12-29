@@ -98,16 +98,26 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         setContent {
-            val themePrefs = getSharedPreferences("tw_appearance", MODE_PRIVATE)
-            val darkThemeState = remember {
-                mutableStateOf(themePrefs.getBoolean("dark_theme", true))
-            }
-            TWTheme(darkTheme = darkThemeState.value) {
+            val initial = remember { TWThemeCatalog.load(this) }
+            val darkThemeState = remember { mutableStateOf(initial.first) }
+            val coreStyleState = remember { mutableStateOf(initial.second) }
+            val accentState = remember { mutableStateOf(initial.third) }
+            TWTheme(darkTheme = darkThemeState.value, accent = accentState.value) {
                 StarkMainScreen(
                     isDarkTheme = darkThemeState.value,
                     onThemeChange = { enabled ->
                         darkThemeState.value = enabled
-                        themePrefs.edit().putBoolean("dark_theme", enabled).apply()
+                        TWThemeCatalog.saveDark(this, enabled)
+                    },
+                    coreStyle = coreStyleState.value,
+                    onCoreStyleChange = { core ->
+                        coreStyleState.value = core
+                        TWThemeCatalog.saveCore(this, core)
+                    },
+                    accent = accentState.value,
+                    onAccentChange = { acc ->
+                        accentState.value = acc
+                        TWThemeCatalog.saveAccent(this, acc)
                     }
                 )
             }
@@ -118,7 +128,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun StarkMainScreen(
     isDarkTheme: Boolean,
-    onThemeChange: (Boolean) -> Unit
+    onThemeChange: (Boolean) -> Unit,
+    coreStyle: CoreStyle,
+    onCoreStyleChange: (CoreStyle) -> Unit,
+    accent: ThemeAccent,
+    onAccentChange: (ThemeAccent) -> Unit
 ) {
     // 0 = Command Deck, 1 = Settings
     var currentTab by remember { mutableIntStateOf(0) }
@@ -155,12 +169,18 @@ fun StarkMainScreen(
                         onNavigateToSettings = { currentTab = 1 },
                         onNavigateToChat = { currentTab = 2 },
                         isDarkTheme = isDarkTheme,
-                        onThemeChange = onThemeChange
+                        onThemeChange = onThemeChange,
+                        coreStyle = coreStyle,
+                        accent = accent
                     )
                     1 -> AgentSettingsScreen(
                         onBack = { currentTab = 0 },
                         isDarkTheme = isDarkTheme,
-                        onThemeChange = onThemeChange
+                        onThemeChange = onThemeChange,
+                        coreStyle = coreStyle,
+                        onCoreStyleChange = onCoreStyleChange,
+                        accent = accent,
+                        onAccentChange = onAccentChange
                     )
                     2 -> ChatPage(onBack = { currentTab = 0 })
                 }

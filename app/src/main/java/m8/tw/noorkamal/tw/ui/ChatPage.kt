@@ -1,5 +1,7 @@
 package m8.tw.noorkamal.tw.ui
 
+import m8.tw.noorkamal.tw.system.FileManagerBridge
+import m8.tw.noorkamal.tw.system.LocalWebServer
 import m8.tw.noorkamal.tw.task.NaturalTaskParser
 import m8.tw.noorkamal.tw.task.TaskScheduler
 
@@ -48,6 +50,7 @@ import android.content.ClipboardManager
 import android.content.ClipData
 
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 
 import androidx.activity.compose.BackHandler
@@ -99,6 +102,16 @@ fun ChatPage(onBack: () -> Unit) {
     var taskList by remember { mutableStateOf(listOf<ConversationHistoryStore.TaskEntry>()) }
     var tasksRefreshKey by remember { mutableStateOf(0) }
 
+    // Coding Workspace live state
+    var codePrompt by remember { mutableStateOf("") }
+    var codeProject by remember { mutableStateOf("my_app") }
+    var codeFileName by remember { mutableStateOf("index.html") }
+    var generatedCode by remember { mutableStateOf("") }
+    var codeGenerating by remember { mutableStateOf(false) }
+    var codeStatus by remember { mutableStateOf("") }
+    var serverRunning by remember { mutableStateOf(LocalWebServer.isRunning()) }
+    var savedFilesList by remember { mutableStateOf("") }
+
     var speakingMessageId by remember { mutableStateOf<String?>(null) }
     var speechReady by remember { mutableStateOf(false) }
     val textToSpeech = remember(context) {
@@ -129,9 +142,9 @@ fun ChatPage(onBack: () -> Unit) {
     }
 
 
-    val bg = Color(0xFF080D16)
-    val panel = Color(0xFF121C2B)
-    val cyan = Color(0xFF35D9F5)
+    val bg = MaterialTheme.colorScheme.background
+    val panel = MaterialTheme.colorScheme.surface
+    val cyan = MaterialTheme.colorScheme.primary
 
     BackHandler(enabled = showHistory) { showHistory = false }
 
@@ -540,23 +553,228 @@ fun ChatPage(onBack: () -> Unit) {
             }
         } else if (selectedMode == "CODING") {
             Column(
-                Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
+                Modifier.weight(1f).fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     "CODING WORKSPACE",
                     color = cyan,
-                    fontSize = 22.sp,
+                    fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Spacer(Modifier.height(12.dp))
                 Text(
-                    "Describe an app idea and TW will help build it here.",
+                    "Idea likho — TW code generate karke /sdcard/Download/TWProjects/ me save aur localhost par host kar sakta hai.",
                     color = Color.LightGray,
-                    fontSize = 14.sp
+                    fontSize = 11.5.sp
                 )
-                Text("Coding workspace setup pending.", color = Color.Gray, fontSize = 12.sp)
+
+                // Quick starter templates
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        Triple("Portfolio HTML", "index.html", "Create a modern dark cosmic portfolio website in a single HTML file with inline CSS and JS."),
+                        Triple("Calculator", "calc.html", "Create a sleek glowing scientific calculator in a single HTML file with inline CSS and JS."),
+                        Triple("Python Tool", "app.py", "Create a clean Python CLI todo list manager script using JSON file storage."),
+                        Triple("Termux Script", "setup.sh", "Create a bash script for Termux that shows battery, storage, RAM and IP address nicely.")
+                    ).forEach { (label, file, idea) ->
+                        OutlinedButton(onClick = {
+                            codeFileName = file
+                            codePrompt = idea
+                        }) {
+                            Text(label, color = cyan, fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = codeProject,
+                        onValueChange = { codeProject = it.filter { c -> c.isLetterOrDigit() || c == '_' || c == '-' } },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Project Folder") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = codeFileName,
+                        onValueChange = { codeFileName = it.trim() },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("File Name") },
+                        singleLine = true
+                    )
+                }
+
+                OutlinedTextField(
+                    value = codePrompt,
+                    onValueChange = { codePrompt = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+                    label = { Text("What should TW build?") },
+                    placeholder = { Text("e.g. Modern dark landing page for my YouTube channel...") },
+                    minLines = 3
+                )
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        enabled = !codeGenerating,
+                        onClick = {
+                            if (codePrompt.isBlank()) {
+                                codeStatus = "Pehle apna idea likho ya template tap karo."
+                                return@Button
+                            }
+                            scope.launch {
+                                codeGenerating = true
+                                codeStatus = "Generating code..."
+                                val res = GroqApiClient.groqFirstChat(
+                                    context,
+                                    listOf(
+                                        mapOf(
+                                            "role" to "system",
+                                            "content" to "You are an expert coder. Return ONLY clean complete working code for the requested file '$codeFileName'. Do not add explanations outside code."
+                                        ),
+                                        mapOf("role" to "user", "content" to codePrompt)
+                                    )
+                                )
+                                codeGenerating = false
+                                if (res.isNullOrBlank()) {
+                                    codeStatus = "AI reply nahi mila. Settings → AI Engine me API key check karein."
+                                } else {
+                                    val cleaned = res
+                                        .replace(Regex("^```[a-zA-Z0-9]*\\s*"), "")
+                                        .replace(Regex("\\s*```$"), "")
+                                        .trim()
+                                    generatedCode = cleaned
+                                    codeStatus = "Code ready! Ab SAVE FILE ya COPY dabao."
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = cyan)
+                    ) {
+                        Text(if (codeGenerating) "GENERATING..." else "GENERATE CODE", color = bg, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                    }
+                    OutlinedButton(onClick = {
+                        scope.launch {
+                            val (_, listing) = FileManagerBridge.listDirectory(codeProject.ifBlank { null })
+                            savedFilesList = listing
+                            codeStatus = "Workspace files refreshed."
+                        }
+                    }) {
+                        Text("FILES", color = cyan, fontSize = 12.sp)
+                    }
+                }
+
+                // Action buttons when code is present
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(onClick = {
+                        if (generatedCode.isBlank()) {
+                            codeStatus = "Copy karne ke liye code khaali hai."
+                            return@OutlinedButton
+                        }
+                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cb.setPrimaryClip(ClipData.newPlainText(codeFileName, generatedCode))
+                        codeStatus = "Code clipboard me copy ho gaya!"
+                    }) {
+                        Text("COPY", color = Color.White, fontSize = 11.5.sp)
+                    }
+                    OutlinedButton(onClick = {
+                        if (generatedCode.isBlank()) {
+                            codeStatus = "Save karne se pehle code generate ya paste karo."
+                            return@OutlinedButton
+                        }
+                        val proj = codeProject.ifBlank { "my_app" }
+                        val file = codeFileName.ifBlank { "index.html" }
+                        scope.launch {
+                            val (ok, msg) = FileManagerBridge.writeFile("$proj/$file", generatedCode, overwrite = true)
+                            codeStatus = if (ok) "Saved: Download/TWProjects/$proj/$file" else msg
+                        }
+                    }) {
+                        Text("SAVE FILE", color = Color(0xFF22D3A6), fontSize = 11.5.sp)
+                    }
+                    OutlinedButton(onClick = {
+                        val proj = codeProject.ifBlank { "my_app" }
+                        if (serverRunning) {
+                            val (_, msg) = LocalWebServer.stop()
+                            serverRunning = false
+                            codeStatus = msg
+                        } else {
+                            val (ok, msg) = LocalWebServer.start(proj, 8080)
+                            serverRunning = ok
+                            codeStatus = msg
+                        }
+                    }) {
+                        Text(
+                            if (serverRunning) "STOP SERVER" else "HOST WEB :8080",
+                            color = if (serverRunning) Color(0xFFFF7A7A) else Color(0xFFFFB830),
+                            fontSize = 11.5.sp
+                        )
+                    }
+                    if (serverRunning) {
+                        OutlinedButton(onClick = {
+                            try {
+                                context.startActivity(
+                                    android.content.Intent(
+                                        android.content.Intent.ACTION_VIEW,
+                                        android.net.Uri.parse("http://127.0.0.1:${LocalWebServer.currentPort}")
+                                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            } catch (e: Exception) {
+                                codeStatus = "Browser open failed: ${e.message}"
+                            }
+                        }) {
+                            Text("OPEN SITE", color = cyan, fontSize = 11.5.sp)
+                        }
+                    }
+                }
+
+                if (codeStatus.isNotBlank()) {
+                    Text(
+                        codeStatus,
+                        color = if (codeStatus.startsWith("Saved") || codeStatus.startsWith("Code ready") || codeStatus.contains("copy") || serverRunning) Color(0xFF7FFFD4) else Color(0xFFFFA6A6),
+                        fontSize = 11.5.sp
+                    )
+                }
+
+                if (savedFilesList.isNotBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = panel,
+                        border = BorderStroke(1.dp, cyan.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            savedFilesList,
+                            modifier = Modifier.padding(10.dp),
+                            color = Color.LightGray,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = generatedCode,
+                    onValueChange = { generatedCode = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 210.dp),
+                    label = { Text("Code Editor ($codeFileName)") },
+                    placeholder = { Text("Generated code yahan dikhega — aap edit bhi kar sakte ho...") },
+                    minLines = 8,
+                    textStyle = LocalTextStyle.current.copy(
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        fontSize = 11.5.sp,
+                        color = Color(0xFFE6F6FF)
+                    )
+                )
             }
         } else if (showHistory) {
             Row(

@@ -54,6 +54,8 @@ import m8.tw.noorkamal.tw.service.AutoAgentService
 import m8.tw.noorkamal.tw.service.FloatingBubbleService
 import m8.tw.noorkamal.tw.service.TWNotificationListenerService
 import m8.tw.noorkamal.tw.system.ShizukuBridge
+import androidx.compose.ui.viewinterop.AndroidView
+import m8.tw.noorkamal.tw.ui.ArcReactorView
 import m8.tw.noorkamal.tw.ui.theme.*
 import kotlinx.coroutines.launch
 import rikka.shizuku.Shizuku
@@ -64,6 +66,10 @@ fun AgentSettingsScreen(
     onBack: () -> Unit,
     isDarkTheme: Boolean,
     onThemeChange: (Boolean) -> Unit,
+    coreStyle: CoreStyle = TWThemeCatalog.activeCoreStyle,
+    onCoreStyleChange: (CoreStyle) -> Unit = {},
+    accent: ThemeAccent = TWThemeCatalog.activeAccent,
+    onAccentChange: (ThemeAccent) -> Unit = {},
     initialFolder: String? = null
 ) {
     val context = LocalContext.current
@@ -581,14 +587,192 @@ fun AgentSettingsScreen(
 
 
             if (selectedFolder == "theme") {
-                SectionHeader("Appearance", Icons.Default.Settings)
+                SectionHeader("Appearance & Cores", Icons.Default.Palette)
+
+                // Live animated Arc Reactor preview
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = accent.darkBg,
+                    border = BorderStroke(1.5.dp, accent.primary.copy(alpha = 0.55f))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(modifier = Modifier.size(136.dp), contentAlignment = Alignment.Center) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    ArcReactorView(ctx).apply {
+                                        setCoreStyle(coreStyle)
+                                        setCoreColors(accent.primaryInt, accent.secondaryInt, accent.glowInt)
+                                        setState(ArcReactorView.State.LISTENING)
+                                    }
+                                },
+                                update = { view ->
+                                    view.setCoreStyle(coreStyle)
+                                    view.setCoreColors(accent.primaryInt, accent.secondaryInt, accent.glowInt)
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "${coreStyle.label}  •  ${accent.name}",
+                            color = accent.primary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            coreStyle.subtitle,
+                            color = DarkOnSurfaceVariant,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+
                 SwitchRow(
                     icon = Icons.Default.Settings,
                     title = "Dark Theme",
                     subtitle = "Turn off to use Light Theme",
                     checked = isDarkTheme,
-                    iconColor = StarkCyan
+                    iconColor = accent.primary
                 ) { onThemeChange(it) }
+
+                Spacer(Modifier.height(10.dp))
+                SectionHeader("Select Core (${CoreStyle.entries.size} Designs)", Icons.Default.Adjust)
+                Spacer(Modifier.height(4.dp))
+
+                CoreStyle.entries.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        pair.forEach { style ->
+                            val selected = style == coreStyle
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        onCoreStyleChange(style)
+                                        TWThemeCatalog.saveCore(context, style)
+                                        Toast.makeText(context, "Core: ${style.label}", Toast.LENGTH_SHORT).show()
+                                    },
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (selected) accent.primary.copy(alpha = 0.16f) else DarkCard,
+                                border = BorderStroke(
+                                    if (selected) 1.6.dp else 1.dp,
+                                    if (selected) accent.primary else DarkCardBorder
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(modifier = Modifier.size(38.dp)) {
+                                        AndroidView(
+                                            factory = { ctx ->
+                                                ArcReactorView(ctx).apply {
+                                                    setCoreStyle(style)
+                                                    setCoreColors(accent.primaryInt, accent.secondaryInt, accent.glowInt)
+                                                }
+                                            },
+                                            update = { view ->
+                                                view.setCoreStyle(style)
+                                                view.setCoreColors(accent.primaryInt, accent.secondaryInt, accent.glowInt)
+                                            },
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            style.label,
+                                            color = if (selected) accent.primary else DarkOnSurface,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            if (selected) "Active ✓" else "Tap to use",
+                                            color = if (selected) TWSuccess else DarkOnSurfaceVariant,
+                                            fontSize = 9.5.sp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (pair.size == 1) Spacer(Modifier.weight(1f))
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+                SectionHeader("Select Color (${TWThemeCatalog.accents.size} Themes)", Icons.Default.ColorLens)
+                Spacer(Modifier.height(4.dp))
+
+                TWThemeCatalog.accents.chunked(3).forEach { trio ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        trio.forEach { swatch ->
+                            val selected = swatch.id == accent.id
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable {
+                                        onAccentChange(swatch)
+                                        TWThemeCatalog.saveAccent(context, swatch)
+                                    },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) swatch.primary.copy(alpha = 0.2f) else DarkCard,
+                                border = BorderStroke(
+                                    if (selected) 1.8.dp else 1.dp,
+                                    if (selected) swatch.primary else DarkCardBorder
+                                )
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch.primary)
+                                            .border(2.dp, swatch.secondary, CircleShape)
+                                    )
+                                    Spacer(Modifier.height(5.dp))
+                                    Text(
+                                        swatch.name.substringBefore(" "),
+                                        color = if (selected) swatch.primary else DarkOnSurface,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        repeat(3 - trio.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        onThemeChange(true)
+                        onCoreStyleChange(CoreStyle.MARK_VII)
+                        onAccentChange(TWThemeCatalog.accents.first())
+                        TWThemeCatalog.saveDark(context, true)
+                        TWThemeCatalog.saveCore(context, CoreStyle.MARK_VII)
+                        TWThemeCatalog.saveAccent(context, TWThemeCatalog.accents.first())
+                        Toast.makeText(context, "Default Mark VII Cyan restored", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.6f))
+                ) {
+                    Text("Reset to Default Core & Color", color = accent.primary)
+                }
             }
 
             if (selectedFolder == "customize") {

@@ -70,7 +70,9 @@ fun StarkDashboardScreen(
     onNavigateToSettings: () -> Unit,
     onNavigateToChat: () -> Unit,
     isDarkTheme: Boolean,
-    onThemeChange: (Boolean) -> Unit
+    onThemeChange: (Boolean) -> Unit,
+    coreStyle: CoreStyle = TWThemeCatalog.activeCoreStyle,
+    accent: ThemeAccent = TWThemeCatalog.activeAccent
 ) {
     val context = LocalContext.current
     var isCameraActive by remember { mutableStateOf(false) }
@@ -333,10 +335,14 @@ Column(
                     AndroidView(
                         factory = { ctx ->
                             ArcReactorView(ctx).apply {
+                                setCoreStyle(coreStyle)
+                                setCoreColors(accent.primaryInt, accent.secondaryInt, accent.glowInt)
                                 setState(if (isBubbleActive) ArcReactorView.State.LISTENING else ArcReactorView.State.IDLE)
                             }
                         },
                         update = { view ->
+                            view.setCoreStyle(coreStyle)
+                            view.setCoreColors(accent.primaryInt, accent.secondaryInt, accent.glowInt)
                             view.setState(if (isBubbleActive) ArcReactorView.State.LISTENING else ArcReactorView.State.IDLE)
                         },
                         modifier = Modifier.fillMaxSize()
