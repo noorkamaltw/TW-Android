@@ -28,17 +28,11 @@ class WakeWordDetector(
     companion object {
         private const val TAG = "WakeWordDetector"
 
-        private val WAKE_KEYWORDS = listOf(
-            "tw",
-            "hey tw",
-            "ok tw",
-            "okay tw",
-            "hi tw",
-            "hello tw",
-            "zarvis",
-            "javes",
-            "service", // common phonetic misrecognition for tw in noisy environments
-            "tw"
+        // Word-boundary regex so "between", "network", "two", etc. never trigger false wakes.
+        // Matches: "Hey TW", "Hello TW", "Hi TW", "Ok TW", "TW" (and spaced STT variants like "T W").
+        private val WAKE_REGEX = Regex(
+            "\\b(hey\\s+tw|hello\\s+tw|hi\\s+tw|ok\\s+tw|okay\\s+tw|hey\\s+t\\s+w|hello\\s+t\\s+w|hi\\s+t\\s+w|tw|t\\.w\\.)\\b",
+            RegexOption.IGNORE_CASE
         )
     }
 
@@ -221,14 +215,13 @@ class WakeWordDetector(
         if (isPaused.get()) return false
 
         for (phrase in matches) {
-            val lower = phrase.trim().lowercase()
-            for (keyword in WAKE_KEYWORDS) {
-                if (lower.contains(keyword)) {
-                    Log.d(TAG, "⚡ WAKE WORD DETECTED: \"$keyword\" inside \"$phrase\"")
-                    pause()
-                    onWakeWordDetected(phrase)
-                    return true
-                }
+            val clean = phrase.trim()
+            val m = WAKE_REGEX.find(clean)
+            if (m != null) {
+                Log.d(TAG, "⚡ WAKE WORD DETECTED: \"${m.value}\" inside \"$clean\"")
+                pause()
+                onWakeWordDetected(clean)
+                return true
             }
         }
         return false

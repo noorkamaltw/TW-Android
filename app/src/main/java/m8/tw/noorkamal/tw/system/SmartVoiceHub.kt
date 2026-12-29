@@ -72,6 +72,9 @@ object SmartVoiceHub {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    @Volatile private var activeTrack: AudioTrack? = null
+    @Volatile private var stopRequested = false
+    @Volatile private var isGeminiSpeaking = false
     private val main = Handler(Looper.getMainLooper())
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val httpClient = OkHttpClient.Builder()
@@ -80,12 +83,28 @@ object SmartVoiceHub {
         .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
+    fun isSpeaking(): Boolean = isGeminiSpeaking || (tts?.isSpeaking == true)
+
+    fun stopSpeaking() {
+        stopRequested = true
+        isGeminiSpeaking = false
+        try {
+            activeTrack?.pause()
+            activeTrack?.flush()
+            activeTrack?.stop()
+        } catch (_: Exception) {}
+        try {
+            tts?.stop()
+        } catch (_: Exception) {}
+    }
+
     /**
      * Speaks text using Gemini TTS first (matching configured Gemini API key & voice).
      * Automatically falls back to Android phone TextToSpeech if Gemini key is missing or fails.
      */
     fun speak(context: Context, text: String) {
         if (text.isBlank()) return
+        stopRequested = false
         val appCtx = context.applicationContext
         val apiKey = SecureKeyStore.getGeminiApiKey(appCtx)?.trim()
         if (apiKey.isNullOrBlank()) {
@@ -178,12 +197,19 @@ object SmartVoiceHub {
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
 
+        activeTrack = track
+        isGeminiSpeaking = true
         try {
             track.write(pcmData, 0, pcmData.size)
             track.play()
             val durationMs = ((pcmData.size.toLong() * 1000L) / (sampleRate * 2L)).coerceIn(300L, 30_000L)
-            Thread.sleep(durationMs + 200L)
+            val end = System.currentTimeMillis() + durationMs + 200L
+            while (System.currentTimeMillis() < end && !stopRequested) {
+                Thread.sleep(60L)
+            }
         } finally {
+            isGeminiSpeaking = false
+            activeTrack = null
             runCatching { track.stop() }
             runCatching { track.release() }
         }

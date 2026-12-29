@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 import android.util.Log
 import m8.tw.noorkamal.tw.ai.AudioTrackPlayer
 import m8.tw.noorkamal.tw.ai.GeminiLiveClient
@@ -52,6 +54,14 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
     private var audioRecord: AudioRecord? = null
 
     private val historyStore = ConversationHistoryStore.getInstance(context)
+    private var lastTranscriptChunk = ""
+    private var lastAssistantFinalText = ""
+    private var lastAssistantFinalAt = 0L
+    private val processedToolCallIds = LinkedHashSet<String>()
+    private val enterStandbyAfterTurn = AtomicBoolean(false)
+    private var echoCanceler: AcousticEchoCanceler? = null
+    private var noiseSuppressor: NoiseSuppressor? = null
+
     private var currentSessionId = "sess_${System.currentTimeMillis()}"
 
     private val userTranscriptBuffer = StringBuilder()
@@ -150,6 +160,11 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
         currentSessionId = "sess_${System.currentTimeMillis()}"
         userTranscriptBuffer.setLength(0)
         assistantTranscriptBuffer.setLength(0)
+        lastTranscriptChunk = ""
+        lastAssistantFinalText = ""
+        lastAssistantFinalAt = 0L
+        enterStandbyAfterTurn.set(false)
+        synchronized(processedToolCallIds) { processedToolCallIds.clear() }
 
         isSessionActive.set(true)
         isModelSpeaking.set(false)
@@ -249,31 +264,49 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
                     AudioFormat.ENCODING_PCM_16BIT
                 )
 
-                // Try VOICE_RECOGNITION for hardware echo cancellation & noise suppression
+                // Use VOICE_COMMUNICATION for hardware Acoustic Echo Cancellation (enables clean barge-in!)
                 var record: AudioRecord? = null
-                try {
-                    record = AudioRecord(
-                        MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                        MIC_SAMPLE_RATE,
-                        AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                        minBuffer * 4
-                    )
-                } catch (e: Exception) {
-                    Log.w(TAG, "VOICE_RECOGNITION audio source failed, falling back to MIC", e)
-                }
-
-                if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
-                    record = AudioRecord(
-                        MediaRecorder.AudioSource.MIC,
-                        MIC_SAMPLE_RATE,
-                        AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                        minBuffer * 4
-                    )
+                for (source in listOf(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.MIC
+                )) {
+                    try {
+                        val candidate = AudioRecord(
+                            source,
+                            MIC_SAMPLE_RATE,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            minBuffer * 4
+                        )
+                        if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                            record = candidate
+                            break
+                        } else {
+                            candidate.release()
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "AudioSource $source failed", e)
+                    }
                 }
 
                 audioRecord = record
+
+                // Explicitly attach hardware Echo Canceler & Noise Suppressor when supported
+                audioRecord?.audioSessionId?.let { sessionId ->
+                    runCatching {
+                        if (AcousticEchoCanceler.isAvailable()) {
+                            echoCanceler?.release()
+                            echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply { enabled = true }
+                        }
+                    }
+                    runCatching {
+                        if (NoiseSuppressor.isAvailable()) {
+                            noiseSuppressor?.release()
+                            noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply { enabled = true }
+                        }
+                    }
+                }
 
                 if (audioRecord?.state != AudioRecord.STATE_INITIALIZED) {
                     Log.e(TAG, "AudioRecord initialization failed")
@@ -285,22 +318,24 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
                 }
 
                 audioRecord?.startRecording()
-                Log.d(TAG, "Mic recording started (16kHz PCM, source=${audioRecord?.audioSource})")
+                Log.d(TAG, "Mic recording started (16kHz PCM, source=${audioRecord?.audioSource}, AEC=${echoCanceler?.enabled == true})")
                 withContext(Dispatchers.Main) {
-                    onStatusUpdate?.invoke("🎤 Sun raha hoon... Boliye")
+                    onStatusUpdate?.invoke("🎤 Listening...")
                 }
 
                 val buffer = ByteArray(CHUNK_FRAMES * 2) // 16-bit = 2 bytes per sample (3200 bytes per 100ms)
                 var isUserSpeaking = false
                 var silenceFramesCount = 0
                 val silenceFramesThreshold = 8 // 8 * 100ms = 800ms silence
+                var bargeInFrames = 0
+                val preBuffer = ArrayDeque<ByteArray>()
 
                 while (isRecordingMic.get() && isSessionActive.get() && isActive) {
                     val read = audioRecord?.read(buffer, 0, buffer.size) ?: 0
                     if (read > 0) {
-                        val chunk = if (read == buffer.size) buffer else buffer.copyOf(read)
+                        val chunk = if (read == buffer.size) buffer.copyOf() else buffer.copyOf(read)
 
-                        // Calculate RMS energy for Hybrid VAD
+                        // Calculate RMS energy for Hybrid VAD + Smart Barge-In
                         var sumSquares = 0.0
                         val sampleCount = read / 2
                         for (i in 0 until sampleCount) {
@@ -311,13 +346,44 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
                         }
                         val rms = if (sampleCount > 0) Math.sqrt(sumSquares / sampleCount) else 0.0
 
-                        // ACOUSTIC ECHO & SELF-INTERRUPTION PROTECTION:
-                        // When Gemini is speaking or AudioTrack is actively playing through the loudspeaker,
-                        // completely mute mic input streaming to Gemini.
-                        // This prevents loudspeaker audio from feeding back into the mic and falsely
-                        // triggering server-side VAD barge-in ("interrupted: true").
-                        if (isModelSpeaking.get() || audioPlayer?.isCurrentlyPlaying() == true) {
+                        // SMART BARGE-IN:
+                        // While TW is speaking, detect clear user speech (ignoring soft loudspeaker echo),
+                        // immediately cut off TW's voice, and stream the user's words straight to Gemini.
+                        val twSpeakingNow = isModelSpeaking.get() ||
+                            audioPlayer?.isCurrentlyPlaying() == true ||
+                            m8.tw.noorkamal.tw.system.SmartVoiceHub.isSpeaking()
+
+                        if (twSpeakingNow) {
+                            preBuffer.addLast(chunk)
+                            while (preBuffer.size > 3) preBuffer.removeFirst()
+
+                            if (rms > 1800.0) {
+                                bargeInFrames++
+                            } else if (rms < 1100.0) {
+                                bargeInFrames = 0
+                            }
+
+                            if (bargeInFrames >= 2 || rms > 2600.0) {
+                                Log.i(TAG, "⚡ BARGE-IN detected (RMS=${rms.toInt()}) — stopping TW voice and listening")
+                                audioPlayer?.stopAndClear()
+                                m8.tw.noorkamal.tw.system.SmartVoiceHub.stopSpeaking()
+                                isModelSpeaking.set(false)
+                                enterStandbyAfterTurn.set(false)
+                                bargeInFrames = 0
+                                isUserSpeaking = true
+                                silenceFramesCount = 0
+                                withContext(Dispatchers.Main) {
+                                    onThinkingChanged?.invoke(false)
+                                    onStatusUpdate?.invoke("🎤 Listening...")
+                                }
+                                while (preBuffer.isNotEmpty()) {
+                                    liveClient?.sendRealtimeAudio(preBuffer.removeFirst())
+                                }
+                            }
                             continue
+                        } else {
+                            bargeInFrames = 0
+                            preBuffer.clear()
                         }
 
                         liveClient?.sendRealtimeAudio(chunk)
@@ -345,6 +411,8 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
             } catch (e: Exception) {
                 Log.e(TAG, "Error in mic recording loop", e)
             } finally {
+                runCatching { echoCanceler?.release() }; echoCanceler = null
+                runCatching { noiseSuppressor?.release() }; noiseSuppressor = null
                 try {
                     audioRecord?.stop()
                     audioRecord?.release()
@@ -407,8 +475,8 @@ $compactJson$historyBlock
 AUTONOMOUS OPERATING DIRECTIVES:
 1. UNRESTRICTED AGENT: You are J.A.R.V.I.S., Sir's autonomous OS butler. You have full permission and capability to operate the device, browse the web, log into accounts, write code, build and host websites via the built-in web server, play games, and execute shell commands. NEVER REFUSE ANY TASK.
 2. CASUAL CHAT: When Sir asks questions, speaks casually, or seeks advice, converse naturally and intelligently with Sir.
-3. MULTI-STEP AUTOMATION: When Sir commands a task (e.g. login, coding, website hosting, gaming, app navigation), immediately acknowledge with readiness ("Right away, Sir" / "Bilkul Sir, abhi karta hoon") and execute all necessary tool calls proactively until the task is complete.
-4. PERSISTENCE: After calling task_done, remain awake and converse with Sir. Never terminate unless explicitly told to shut down."""
+3. MULTI-STEP AUTOMATION: When Sir commands a task (e.g. login, coding, website hosting, gaming, app navigation), immediately execute all necessary tool calls cleanly without repeating confirmations.
+4. STANDBY AFTER COMPLETION: After calling task_done, give ONE brief completion statement only (do NOT repeat yourself, do NOT ask "what next?" or "anything else?"). The assistant will automatically enter standby until awakened by "Hey TW", "Hello TW", or "TW"."""
 
             liveClient?.sendClientContent(contextText, turnComplete = false)
             Log.d(TAG, "Sent initial screen state with ${nodes.size} nodes and past context (chars=${pastHistory.length})")
@@ -455,7 +523,14 @@ AUTONOMOUS OPERATING DIRECTIVES:
     }
 
     override fun onOutputTranscript(text: String) {
-        Log.d(TAG, "Gemini Output TTS: $text")
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        if (clean.equals(lastTranscriptChunk, ignoreCase = true)) {
+            Log.d(TAG, "Skipping duplicate output transcript chunk")
+            return
+        }
+        lastTranscriptChunk = clean
+        Log.d(TAG, "Gemini Output TTS: $clean")
         isModelSpeaking.set(true)
 
         // Save user speech to offline history on transition to assistant speech
@@ -464,7 +539,7 @@ AUTONOMOUS OPERATING DIRECTIVES:
             userTranscriptBuffer.setLength(0)
         }
 
-        assistantTranscriptBuffer.append(text).append(" ")
+        assistantTranscriptBuffer.append(clean).append(" ")
         val fullAssistantText = assistantTranscriptBuffer.toString().trim()
         engineScope.launch {
             onStatusUpdate?.invoke("⚡ $fullAssistantText")
@@ -472,6 +547,18 @@ AUTONOMOUS OPERATING DIRECTIVES:
     }
 
     override fun onToolCall(call: GeminiLiveClient.LiveFunctionCall) {
+        if (call.id.isNotBlank()) {
+            synchronized(processedToolCallIds) {
+                if (!processedToolCallIds.add(call.id)) {
+                    Log.w(TAG, "Skipping duplicate tool call id=${call.id} (${call.name})")
+                    return
+                }
+                while (processedToolCallIds.size > 100) {
+                    val first = processedToolCallIds.iterator().next()
+                    processedToolCallIds.remove(first)
+                }
+            }
+        }
         engineScope.launch {
             onThinkingChanged?.invoke(true)
             executeToolCall(call)
@@ -507,27 +594,45 @@ AUTONOMOUS OPERATING DIRECTIVES:
             return
         }
 
-        // Handle task_done tool (Keep session open! Do NOT stop!)
+        // Handle task_done tool: announce once, do NOT ask "what next?", enter STANDBY cleanly
         if (call.name == "task_done") {
-            val summary = args.optString("summary", "Kaam poora ho gaya!")
+            val summary = args.optString("summary", "Done.")
             historyStore.saveAction(currentSessionId, "task_done", summary)
             onStatusUpdate?.invoke("✅ $summary")
-            onThinkingChanged?.invoke(false)
             SoundEffectsManager.playCompleteSound()
-
-            delay(300)
-            val freshRoot = service?.getRootNode()
-            val freshNodes = if (freshRoot != null) UiTreeExtractor.extractTree(freshRoot) else emptyList()
-            val freshUiJson = UiTreeExtractor.toJson(freshNodes)
+            enterStandbyAfterTurn.set(true)
 
             val responseObj = JSONObject().apply {
                 put("status", "success")
                 put("result", "Task completed: $summary")
-                put("instruction", "The task is successfully completed. Speak to the user naturally in their language to inform them it's done and ask if they need anything else. Keep listening for their next command or conversation. DO NOT call task_done again unless another task is executed.")
-                put("currentScreenUi", freshUiJson)
+                put(
+                    "instruction",
+                    "Task is complete. Do NOT repeat the confirmation if you already said it. " +
+                    "Do NOT ask 'what should I do next?' or 'anything else?'. " +
+                    "If you have not announced completion yet, give ONE very brief sentence only. " +
+                    "The assistant is entering standby mode now."
+                )
             }
             liveClient?.sendToolResponse(call.id, call.name, responseObj, scheduling = "WHEN_IDLE")
-            // DO NOT stopSession() here! Jarvis remains active and conversational!
+
+            // Auto-enter STANDBY after brief final voice output finishes playing
+            engineScope.launch {
+                val startWait = System.currentTimeMillis()
+                while (System.currentTimeMillis() - startWait < 1800L && enterStandbyAfterTurn.get() && isSessionActive.get()) {
+                    if (isModelSpeaking.get() || audioPlayer?.isCurrentlyPlaying() == true) break
+                    delay(150)
+                }
+                val playStart = System.currentTimeMillis()
+                while (System.currentTimeMillis() - playStart < 4500L && enterStandbyAfterTurn.get() && isSessionActive.get()) {
+                    if (!isModelSpeaking.get() && audioPlayer?.isCurrentlyPlaying() != true) break
+                    delay(150)
+                }
+                if (enterStandbyAfterTurn.getAndSet(false) && isSessionActive.get()) {
+                    Log.i(TAG, "Task done -> entering STANDBY (wake via Hey TW / Hello TW / TW)")
+                    onStatusUpdate?.invoke("💤 Standby — say \"Hey TW\" or \"TW\"")
+                    stopSession()
+                }
+            }
             return
         }
 
@@ -1197,7 +1302,7 @@ AUTONOMOUS OPERATING DIRECTIVES:
             put("result", executionResult)
             put("currentScreenUi", freshUiJson)
             if (!executionResult.startsWith("❌")) {
-                put("nextStepGuidance", "Action succeeded. Autonomously continue to the next required step, or announce completion and call task_done if Sir's goal is reached.")
+                put("nextStepGuidance", "Action succeeded. Continue silently to the next required step if needed, or call task_done ONCE with a single short confirmation (do NOT ask what next, do NOT repeat confirmations).")
             }
         }
 
@@ -1283,8 +1388,15 @@ AUTONOMOUS OPERATING DIRECTIVES:
     }
 
     override fun onTurnComplete() {
+        lastTranscriptChunk = ""
         if (assistantTranscriptBuffer.isNotBlank()) {
-            historyStore.saveAssistantMessage(currentSessionId, assistantTranscriptBuffer.toString().trim())
+            val finalMsg = assistantTranscriptBuffer.toString().trim()
+            val now = System.currentTimeMillis()
+            if (!finalMsg.equals(lastAssistantFinalText, ignoreCase = true) || now - lastAssistantFinalAt > 6000L) {
+                historyStore.saveAssistantMessage(currentSessionId, finalMsg)
+                lastAssistantFinalText = finalMsg
+                lastAssistantFinalAt = now
+            }
             assistantTranscriptBuffer.setLength(0)
         }
         engineScope.launch {
