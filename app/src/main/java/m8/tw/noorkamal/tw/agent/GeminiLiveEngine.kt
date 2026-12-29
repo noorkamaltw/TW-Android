@@ -600,7 +600,10 @@ AUTONOMOUS OPERATING DIRECTIVES:
             "clipboard_action", "read_screen", "analyze_current_screen", "long_press"
         )
         val currentNodes = if (service != null && needsUiNodes) {
-            UiTreeExtractor.extractFromRoots(service.getAllWindowRoots())
+            val fastRoot = service.getRootNode()
+            val primary = if (fastRoot != null) UiTreeExtractor.extractTree(fastRoot) else emptyList()
+            if (primary.isNotEmpty() || call.name == "scroll") primary
+            else UiTreeExtractor.extractFromRoots(service.getAllWindowRoots())
         } else {
             emptyList()
         }
@@ -1404,11 +1407,11 @@ AUTONOMOUS OPERATING DIRECTIVES:
             SoundEffectsManager.playErrorSound()
         }
 
-        // Smart adaptive settle delay (instant actions skip long 400ms stall)
+        // Smart adaptive settle delay tuned for crisp speed
         val settleMs = when (call.name) {
-            "open_app", "open_url" -> 280L
-            "click_element", "type_text", "scroll", "swipe", "drag_gesture", "tap_coordinates", "clipboard_action" -> 160L
-            else -> 60L
+            "open_app", "open_url" -> 200L
+            "click_element", "type_text", "scroll", "swipe", "drag_gesture", "tap_coordinates", "clipboard_action" -> 90L
+            else -> 20L
         }
         delay(settleMs)
 

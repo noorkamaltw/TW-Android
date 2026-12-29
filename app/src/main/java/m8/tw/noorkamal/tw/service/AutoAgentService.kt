@@ -37,15 +37,39 @@ class AutoAgentService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-
-        // Get actual screen dimensions for gesture calculations
-        try {
-            val dm = resources.displayMetrics
-            screenWidth = dm.widthPixels
-            screenHeight = dm.heightPixels
-        } catch (_: Exception) {}
-
+        refreshScreenMetrics()
         Log.d(TAG, "✅ AutoAgentService connected (${screenWidth}x${screenHeight})")
+    }
+
+    /**
+     * Gets REAL physical screen dimensions (matching AccessibilityNodeInfo.getBoundsInScreen()).
+     * Avoids vertical/horizontal tap offsets caused by edge-to-edge system bars or rotation.
+     */
+    private fun refreshScreenMetrics() {
+        try {
+            val wm = getSystemService(android.content.Context.WINDOW_SERVICE) as android.view.WindowManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val b = wm.currentWindowMetrics.bounds
+                if (b.width() > 0 && b.height() > 0) {
+                    screenWidth = b.width()
+                    screenHeight = b.height()
+                    return
+                }
+            }
+            val dm = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(dm)
+            if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                screenWidth = dm.widthPixels
+                screenHeight = dm.heightPixels
+            }
+        } catch (_: Exception) {
+            try {
+                val dm = resources.displayMetrics
+                screenWidth = dm.widthPixels
+                screenHeight = dm.heightPixels
+            } catch (_: Exception) {}
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -102,8 +126,15 @@ class AutoAgentService : AccessibilityService() {
         return result
     }
 
-    fun getScreenWidth(): Int = screenWidth
-    fun getScreenHeight(): Int = screenHeight
+    fun getScreenWidth(): Int {
+        refreshScreenMetrics()
+        return screenWidth
+    }
+
+    fun getScreenHeight(): Int {
+        refreshScreenMetrics()
+        return screenHeight
+    }
 
     /**
      * Click a node using multiple strategies:
@@ -177,7 +208,7 @@ class AutoAgentService : AccessibilityService() {
         return try {
             if (!node.isFocused) {
                 node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                Thread.sleep(35)
+                Thread.sleep(25)
             }
 
             // Set text directly in a single atomic call (ACTION_SET_TEXT replaces existing content!)
@@ -188,7 +219,7 @@ class AutoAgentService : AccessibilityService() {
             if (!setResult) {
                 // Fallback: click to focus then retry
                 node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                Thread.sleep(60)
+                Thread.sleep(40)
                 setResult = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             }
             setResult
@@ -199,31 +230,46 @@ class AutoAgentService : AccessibilityService() {
     }
 
     /**
-     * Scroll forward (down). Uses gesture swipe as fallback.
+     * Checks whether a node looks like a VERTICALLY scrollable container
+     * (prevents accidentally scrolling horizontal carousels/chips sideways!).
+     */
+    private fun isVerticallyScrollable(node: AccessibilityNodeInfo): Boolean {
+        if (!node.isScrollable) return false
+        val b = Rect()
+        node.getBoundsInScreen(b)
+        refreshScreenMetrics()
+        val w = b.width()
+        val h = b.height()
+        if (w <= 0 || h <= 0) return false
+        // Ignore short horizontal strips (tabs, filter chips, carousels)
+        val tallEnough = h >= (screenHeight * 0.30f).toInt()
+        val mostlyVertical = h >= (w * 0.65f).toInt()
+        return tallEnough && mostlyVertical
+    }
+
+    /**
+     * Scroll forward (down). ONLY uses vertically scrollable containers; otherwise clean vertical swipe.
      */
     fun scrollForward(node: AccessibilityNodeInfo): Boolean {
         return try {
-            // First try accessibility scroll
-            if (node.isScrollable) {
-                val result = node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                if (result) return true
-            }
-
-            // Walk up to find scrollable parent
-            var parent = node.parent
-            var depth = 0
-            while (parent != null && depth < 5) {
-                if (parent.isScrollable) {
-                    val result = parent.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-                    if (result) return true
+            refreshScreenMetrics()
+            // Prefer vertical finger swipe up for reliable, predictable downward scrolling
+            val verticalTarget = findBestVerticalScrollable(node)
+            if (verticalTarget != null) {
+                val b = Rect()
+                verticalTarget.getBoundsInScreen(b)
+                val cx = b.centerX().toFloat().coerceIn(screenWidth * 0.15f, screenWidth * 0.85f)
+                val startY = (b.bottom - b.height() * 0.22f).coerceIn(screenHeight * 0.20f, screenHeight * 0.82f)
+                val endY = (b.top + b.height() * 0.22f).coerceIn(screenHeight * 0.15f, screenHeight * 0.78f)
+                if (startY > endY + 120f) {
+                    performGlobalSwipe(cx, startY, cx, endY, 220)
+                    return true
                 }
-                parent = parent.parent
-                depth++
             }
 
-            // Gesture swipe: middle of screen, swipe up (scroll down)
+            // Fallback: clean center-screen vertical swipe (finger moves UP = content scrolls DOWN)
             val cx = screenWidth / 2f
-            performGlobalSwipe(cx, screenHeight * 0.7f, cx, screenHeight * 0.3f, 400)
+            performGlobalSwipe(cx, screenHeight * 0.74f, cx, screenHeight * 0.26f, 220)
             true
         } catch (e: Exception) {
             Log.e(TAG, "Scroll forward failed", e)
@@ -232,34 +278,44 @@ class AutoAgentService : AccessibilityService() {
     }
 
     /**
-     * Scroll backward (up). Uses gesture swipe as fallback.
+     * Scroll backward (up). ONLY uses vertically scrollable containers; otherwise clean vertical swipe.
      */
     fun scrollBackward(node: AccessibilityNodeInfo): Boolean {
         return try {
-            if (node.isScrollable) {
-                val result = node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
-                if (result) return true
-            }
-
-            var parent = node.parent
-            var depth = 0
-            while (parent != null && depth < 5) {
-                if (parent.isScrollable) {
-                    val result = parent.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
-                    if (result) return true
+            refreshScreenMetrics()
+            val verticalTarget = findBestVerticalScrollable(node)
+            if (verticalTarget != null) {
+                val b = Rect()
+                verticalTarget.getBoundsInScreen(b)
+                val cx = b.centerX().toFloat().coerceIn(screenWidth * 0.15f, screenWidth * 0.85f)
+                val startY = (b.top + b.height() * 0.22f).coerceIn(screenHeight * 0.18f, screenHeight * 0.80f)
+                val endY = (b.bottom - b.height() * 0.22f).coerceIn(screenHeight * 0.22f, screenHeight * 0.84f)
+                if (endY > startY + 120f) {
+                    performGlobalSwipe(cx, startY, cx, endY, 220)
+                    return true
                 }
-                parent = parent.parent
-                depth++
             }
 
-            // Gesture swipe: swipe down (scroll up)
+            // Fallback: clean center-screen vertical swipe (finger moves DOWN = content scrolls UP)
             val cx = screenWidth / 2f
-            performGlobalSwipe(cx, screenHeight * 0.3f, cx, screenHeight * 0.7f, 400)
+            performGlobalSwipe(cx, screenHeight * 0.26f, cx, screenHeight * 0.74f, 220)
             true
         } catch (e: Exception) {
             Log.e(TAG, "Scroll backward failed", e)
             false
         }
+    }
+
+    private fun findBestVerticalScrollable(start: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (isVerticallyScrollable(start)) return start
+        var parent = start.parent
+        var depth = 0
+        while (parent != null && depth < 6) {
+            if (isVerticallyScrollable(parent)) return parent
+            parent = parent.parent
+            depth++
+        }
+        return null
     }
 
     fun pressBack(): Boolean = performGlobalAction(GLOBAL_ACTION_BACK)
@@ -273,34 +329,47 @@ class AutoAgentService : AccessibilityService() {
     fun performGlobalSwipe(
         startX: Float, startY: Float,
         endX: Float, endY: Float,
-        durationMs: Long = 350
+        durationMs: Long = 220
     ) {
+        refreshScreenMetrics()
         val path = Path().apply {
-            moveTo(startX.coerceIn(0f, screenWidth.toFloat()), startY.coerceIn(0f, screenHeight.toFloat()))
-            lineTo(endX.coerceIn(0f, screenWidth.toFloat()), endY.coerceIn(0f, screenHeight.toFloat()))
+            moveTo(startX.coerceIn(1f, screenWidth.toFloat() - 1), startY.coerceIn(1f, screenHeight.toFloat() - 1))
+            lineTo(endX.coerceIn(1f, screenWidth.toFloat() - 1), endY.coerceIn(1f, screenHeight.toFloat() - 1))
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceIn(100L, 1200L)))
             .build()
-        dispatchGesture(gesture, object : GestureResultCallback() {
+        val canWait = android.os.Looper.myLooper() != android.os.Looper.getMainLooper()
+        val latch = if (canWait) java.util.concurrent.CountDownLatch(1) else null
+        val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
                 Log.d(TAG, "Swipe gesture completed")
+                latch?.countDown()
             }
             override fun onCancelled(gestureDescription: GestureDescription?) {
                 Log.w(TAG, "Swipe gesture cancelled")
+                latch?.countDown()
             }
         }, null)
+        if (dispatched && latch != null) {
+            try {
+                latch.await(durationMs + 250L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 
     /**
      * Tap at specific screen coordinates and await gesture completion (when not on main thread).
      */
     fun tapAt(x: Float, y: Float): Boolean {
+        refreshScreenMetrics()
         val safeX = x.coerceIn(1f, screenWidth.toFloat() - 1)
         val safeY = y.coerceIn(1f, screenHeight.toFloat() - 1)
         val path = Path().apply { moveTo(safeX, safeY) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 100))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 45))
             .build()
 
         val canWait = android.os.Looper.myLooper() != android.os.Looper.getMainLooper()
@@ -323,7 +392,7 @@ class AutoAgentService : AccessibilityService() {
         if (!dispatched) return false
         if (latch != null) {
             try {
-                latch.await(600, java.util.concurrent.TimeUnit.MILLISECONDS)
+                latch.await(350, java.util.concurrent.TimeUnit.MILLISECONDS)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }

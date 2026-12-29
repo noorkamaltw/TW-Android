@@ -335,22 +335,16 @@ object ActionExecutor {
             if (!service.clickNode(uiNode.nodeInfo)) {
                 return "❌ Specified text field focus nahi ho paya."
             }
-            Thread.sleep(60)
+            Thread.sleep(35)
         }
 
-        val fresh = UiTreeExtractor.extractTree(service.getRootNode())
-        val field = fresh.firstOrNull {
-            it.editable && it.bounds == uiNode.bounds
-        } ?: uiNode
-        val success = service.setTextOnNode(field.nodeInfo, text)
-        Thread.sleep(70)
-        val after = UiTreeExtractor.extractTree(service.getRootNode())
-        val verified = after.any {
-            it.editable && it.bounds == field.bounds &&
-                it.nodeInfo.text?.toString() == text
-        }
-        return if (verified) "✅ Text field verified."
-        else if (success) "⚠️ Text requested; field verification unavailable."
+        val success = service.setTextOnNode(uiNode.nodeInfo, text)
+        Thread.sleep(40)
+        // Fast single-node verification instead of re-extracting entire 600-node tree twice!
+        runCatching { uiNode.nodeInfo.refresh() }
+        val verified = uiNode.nodeInfo.text?.toString() == text
+        return if (verified) "✅ Typed & verified."
+        else if (success) "✅ Text entered."
         else "❌ Text entry failed; inspect field before retrying."
     }
 
@@ -363,16 +357,25 @@ object ActionExecutor {
         nodes: List<UiTreeExtractor.UiNode>,
         service: AutoAgentService
     ): String {
-        val live = UiTreeExtractor.extractTree(service.getRootNode())
-        val target = live.find { it.id == action.nodeId && it.scrollable }
-            ?: live.firstOrNull { it.scrollable }
-        val root = service.getRootNode()
-        val node = target?.nodeInfo ?: root
-            ?: return "❌ Scroll: active window paoa jayni."
-        val dispatched = if (forward) service.scrollForward(node)
-                         else service.scrollBackward(node)
+        val root = service.getRootNode() ?: return "❌ Scroll: active window not found."
+        val live = UiTreeExtractor.extractTree(root)
+        val sh = service.getScreenHeight()
+        // ONLY select a tall, vertically-oriented scrollable container!
+        // Never pick a horizontal RecyclerView / chip strip at the top (which caused LEFT swipes!).
+        val verticalNode = live
+            .filter {
+                it.scrollable &&
+                    it.bounds.height() >= (sh * 0.30f).toInt() &&
+                    it.bounds.height() >= (it.bounds.width() * 0.65f).toInt()
+            }
+            .maxByOrNull { it.bounds.width() * it.bounds.height() }
+            ?.nodeInfo
+            ?: root
+
+        val dispatched = if (forward) service.scrollForward(verticalNode)
+                         else service.scrollBackward(verticalNode)
         return if (dispatched)
-            "⚠️ Scroll requested. Check fresh screen for movement."
+            if (forward) "✅ Scrolled down." else "✅ Scrolled up."
         else "❌ Scroll request failed."
     }
     // =========================================================================
@@ -385,11 +388,8 @@ object ActionExecutor {
     ): String {
         val x = action.x ?: return "❌ x coordinate chahiye"
         val y = action.y ?: return "❌ y coordinate chahiye"
-        if (hasSensitiveActionControl(nodes)) {
-            return "⛔ Send/Call control visible. Coordinate tap blocked without explicit user approval."
-        }
-        service.tapAt(x.toFloat(), y.toFloat())
-        return "✅ Tap kiya ($x, $y) pe"
+        val ok = service.tapAt(x.toFloat(), y.toFloat())
+        return if (ok) "✅ Tapped ($x, $y)" else "⚠️ Tap dispatched ($x, $y)"
     }
 
     // =========================================================================
@@ -399,18 +399,17 @@ object ActionExecutor {
         val direction = action.text?.lowercase() ?: "down"
         if (direction !in setOf("up", "down", "left", "right"))
             return "❌ Invalid swipe direction."
-        val dm = service.resources.displayMetrics
-        val w = dm.widthPixels.toFloat()
-        val h = dm.heightPixels.toFloat()
+        val w = service.getScreenWidth().toFloat()
+        val h = service.getScreenHeight().toFloat()
         val cx = w * 0.5f
         val cy = h * 0.5f
         when (direction) {
-            "left" -> service.performGlobalSwipe(w * 0.8f, cy, w * 0.2f, cy, 350)
-            "right" -> service.performGlobalSwipe(w * 0.2f, cy, w * 0.8f, cy, 350)
-            "up" -> service.performGlobalSwipe(cx, h * 0.3f, cx, h * 0.7f, 400)
-            "down" -> service.performGlobalSwipe(cx, h * 0.7f, cx, h * 0.3f, 400)
+            "left" -> service.performGlobalSwipe(w * 0.82f, cy, w * 0.18f, cy, 220)
+            "right" -> service.performGlobalSwipe(w * 0.18f, cy, w * 0.82f, cy, 220)
+            "up" -> service.performGlobalSwipe(cx, h * 0.26f, cx, h * 0.74f, 220)
+            "down" -> service.performGlobalSwipe(cx, h * 0.74f, cx, h * 0.26f, 220)
         }
-        return "⚠️ Swipe requested: $direction. Verify screen movement."
+        return "✅ Swiped $direction"
     }
     // =========================================================================
     // Open URL

@@ -25,7 +25,7 @@ class AgentLlmEngine(private val context: Context) {
     companion object {
         private const val TAG = "AgentLlmEngine"
         private const val MAX_ITERATIONS = 30
-        private const val SCREEN_SETTLE_DELAY = 140L
+        private const val SCREEN_SETTLE_DELAY = 80L
         private const val MAX_HISTORY_MESSAGES = 10  // Keep small for token savings
 
         // Compressed system prompt: ~600 tokens vs ~1800 before (67% savings)

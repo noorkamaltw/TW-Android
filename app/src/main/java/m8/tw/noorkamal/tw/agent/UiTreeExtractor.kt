@@ -14,8 +14,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 object UiTreeExtractor {
 
     private const val TAG = "UiTreeExtractor"
-    private const val MAX_DEPTH = 30
-    private const val MAX_NODES = 600  // Support dense ChatGPT, browser & Settings screens
+    private const val MAX_DEPTH = 22
+    private const val MAX_NODES = 220  // Fast extraction + smaller JSON = much lower LLM latency
 
     // Types to skip even if they have content (purely decorative)
     private val SKIP_TYPES = setOf(
