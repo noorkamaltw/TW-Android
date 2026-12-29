@@ -186,8 +186,16 @@ fun AgentSettingsScreen(
     var showAppLangDialog by remember { mutableStateOf(false) }
     var showSpokenLangDialog by remember { mutableStateOf(false) }
     var showMsgLangDialog by remember { mutableStateOf(false) }
+    var showPersonalityDialog by remember { mutableStateOf(false) }
+    var showModeDialog by remember { mutableStateOf(false) }
     var spokenLanguage by remember { mutableStateOf(SecureKeyStore.getSpokenLanguage(context)) }
     var messageLanguage by remember { mutableStateOf(SecureKeyStore.getMessageLanguage(context)) }
+    var personalityId by remember { mutableStateOf(SecureKeyStore.getPersonality(context)) }
+    var customPersonalityText by remember { mutableStateOf(SecureKeyStore.getCustomPersonality(context)) }
+    var assistantModeId by remember { mutableStateOf(SecureKeyStore.getAssistantMode(context)) }
+    var externalMemoryText by remember { mutableStateOf(SecureKeyStore.getExternalMemory(context)) }
+    var autoReadMsgAnnounce by remember { mutableStateOf(SecureKeyStore.isAutoReadDraftEnabled(context)) }
+    var callAnnounceEnabled by remember { mutableStateOf(SecureKeyStore.isIncomingCallAnnouncerEnabled(context)) }
 
     val handleSettingsBack: () -> Unit = {
         when {
@@ -195,6 +203,8 @@ fun AgentSettingsScreen(
             showAppLangDialog -> showAppLangDialog = false
             showSpokenLangDialog -> showSpokenLangDialog = false
             showMsgLangDialog -> showMsgLangDialog = false
+            showPersonalityDialog -> showPersonalityDialog = false
+            showModeDialog -> showModeDialog = false
             showModelPicker -> showModelPicker = false
             geminiModelExpanded -> geminiModelExpanded = false
             geminiVoiceExpanded -> geminiVoiceExpanded = false
@@ -206,8 +216,9 @@ fun AgentSettingsScreen(
 
     BackHandler(
         enabled = showVoiceDialog || showAppLangDialog || showSpokenLangDialog ||
-            showMsgLangDialog || showModelPicker || geminiModelExpanded ||
-            geminiVoiceExpanded || providerExpanded || selectedFolder != null
+            showMsgLangDialog || showPersonalityDialog || showModeDialog ||
+            showModelPicker || geminiModelExpanded || geminiVoiceExpanded ||
+            providerExpanded || selectedFolder != null
     ) {
         handleSettingsBack()
     }
@@ -237,6 +248,7 @@ fun AgentSettingsScreen(
                         "authority" -> TWStrings.s(appLanguage, "folder_authority").uppercase()
                         "ai" -> TWStrings.s(appLanguage, "folder_ai").uppercase()
                         "butler" -> TWStrings.s(appLanguage, "folder_butler").uppercase()
+                        "announce" -> TWStrings.s(appLanguage, "folder_announce").uppercase()
                         "theme" -> TWStrings.s(appLanguage, "folder_theme").uppercase()
                         "customize" -> TWStrings.s(appLanguage, "folder_customize").uppercase()
                         else -> TWStrings.s(appLanguage, "settings_title")
@@ -287,9 +299,10 @@ fun AgentSettingsScreen(
                 val allEntries = listOf(
                     Triple("authority", TWStrings.s(appLanguage, "folder_authority"), TWStrings.s(appLanguage, "folder_authority_sub")) to Triple(Icons.Default.Shield, accent.primary, "permission accessibility shizuku admin overlay microphone notification call sms contacts camera smart lock extend unlock"),
                     Triple("ai", TWStrings.s(appLanguage, "folder_ai"), TWStrings.s(appLanguage, "folder_ai_sub")) to Triple(Icons.Default.ElectricBolt, accent.secondary, "gemini groq openrouter api key model llm provider live"),
-                    Triple("butler", TWStrings.s(appLanguage, "folder_butler"), TWStrings.s(appLanguage, "folder_butler_sub")) to Triple(Icons.Default.RecordVoiceOver, accent.glow, "wake word hey tw sound effects auto read draft reply incoming call sms fallback unlock task"),
-                    Triple("theme", TWStrings.s(appLanguage, "folder_theme"), TWStrings.s(appLanguage, "folder_theme_sub")) to Triple(Icons.Default.Palette, accent.primary, "appearances appearance theme core arc reactor color combo cyan red green purple gold"),
-                    Triple("customize", TWStrings.s(appLanguage, "folder_customize"), TWStrings.s(appLanguage, "folder_customize_sub")) to Triple(Icons.Default.Tune, accent.secondary, "voice language app spoken message hindi bangla english malay malaysian customize")
+                    Triple("butler", TWStrings.s(appLanguage, "folder_butler"), TWStrings.s(appLanguage, "folder_butler_sub")) to Triple(Icons.Default.RecordVoiceOver, accent.glow, "wake word hey tw sound effects sms fallback unlock task"),
+                    Triple("announce", TWStrings.s(appLanguage, "folder_announce"), TWStrings.s(appLanguage, "folder_announce_sub")) to Triple(Icons.Default.Campaign, accent.primary, "announce call message notification read voice toggle speaker"),
+                    Triple("theme", TWStrings.s(appLanguage, "folder_theme"), TWStrings.s(appLanguage, "folder_theme_sub")) to Triple(Icons.Default.Palette, accent.primary, "appearances appearance theme core arc reactor color combo voice language app spoken message hindi bangla english malay"),
+                    Triple("customize", TWStrings.s(appLanguage, "folder_customize"), TWStrings.s(appLanguage, "folder_customize_sub")) to Triple(Icons.Default.Tune, accent.secondary, "customize personality mode memory import chatgpt claude gemini persona")
                 )
                 val q = settingsSearch.trim().lowercase()
                 val visible = if (q.isEmpty()) allEntries else allEntries.filter { (meta, extra) ->
@@ -605,30 +618,6 @@ fun AgentSettingsScreen(
                 }
             }
 
-            var autoReadDraft by remember { mutableStateOf(SecureKeyStore.isAutoReadDraftEnabled(context)) }
-            SwitchRow(
-                icon = Icons.Default.NotificationsActive,
-                title = "Auto-Read Incoming Notifications",
-                subtitle = "Speak sender & message using Gemini TTS (phone TTS fallback). Drafts reply only when you ask.",
-                checked = autoReadDraft,
-                iconColor = accent.primary
-            ) { enabled ->
-                autoReadDraft = enabled
-                SecureKeyStore.setAutoReadDraftEnabled(context, enabled)
-            }
-
-            var callAnnouncer by remember { mutableStateOf(SecureKeyStore.isIncomingCallAnnouncerEnabled(context)) }
-            SwitchRow(
-                icon = Icons.Default.PhoneInTalk,
-                title = "Incoming Call Voice Assistant",
-                subtitle = "Announce caller name and ask to answer or cut (voice + notification buttons)",
-                checked = callAnnouncer,
-                iconColor = TWSuccess
-            ) { enabled ->
-                callAnnouncer = enabled
-                SecureKeyStore.setIncomingCallAnnouncerEnabled(context, enabled)
-            }
-
             var smsFallback by remember { mutableStateOf(SecureKeyStore.isSmsFallbackWhenLockedEnabled(context)) }
             SwitchRow(
                 icon = Icons.Default.Sms,
@@ -653,6 +642,48 @@ fun AgentSettingsScreen(
                 SecureKeyStore.setAutoRunOnUnlockEnabled(context, enabled)
             }
 
+            }
+
+            if (selectedFolder == "announce") {
+                SectionHeader("Announce Controls", Icons.Default.Campaign)
+
+                val allAnnounceOn = autoReadMsgAnnounce || callAnnounceEnabled
+                SwitchRow(
+                    icon = Icons.Default.VolumeUp,
+                    title = "Announce Toggle (All)",
+                    subtitle = "Master switch to turn both call & message voice announcements on/off",
+                    checked = allAnnounceOn,
+                    iconColor = accent.primary
+                ) { enabled ->
+                    autoReadMsgAnnounce = enabled
+                    callAnnounceEnabled = enabled
+                    SecureKeyStore.setAutoReadDraftEnabled(context, enabled)
+                    SecureKeyStore.setIncomingCallAnnouncerEnabled(context, enabled)
+                }
+
+                Spacer(Modifier.height(6.dp))
+
+                SwitchRow(
+                    icon = Icons.Default.PhoneInTalk,
+                    title = "Call Announce",
+                    subtitle = "Announce incoming caller name and ask whether to answer or decline",
+                    checked = callAnnounceEnabled,
+                    iconColor = TWSuccess
+                ) { enabled ->
+                    callAnnounceEnabled = enabled
+                    SecureKeyStore.setIncomingCallAnnouncerEnabled(context, enabled)
+                }
+
+                SwitchRow(
+                    icon = Icons.Default.NotificationsActive,
+                    title = "Message Announce",
+                    subtitle = "Read incoming messages aloud using Gemini TTS (phone TTS fallback)",
+                    checked = autoReadMsgAnnounce,
+                    iconColor = accent.secondary
+                ) { enabled ->
+                    autoReadMsgAnnounce = enabled
+                    SecureKeyStore.setAutoReadDraftEnabled(context, enabled)
+                }
             }
 
 
@@ -844,23 +875,10 @@ fun AgentSettingsScreen(
                 ) {
                     Text("Reset to Default Core & Color", color = accent.primary)
                 }
-            }
 
-            if (selectedFolder == "customize") {
-                SectionHeader("Customize TW", Icons.Default.Tune)
-
-                // Full-App Theme & Cores shortcut
-                SettingsRow(
-                    Icons.Default.Palette,
-                    "Appearances & Arc Reactor Cores",
-                    "${coreStyle.label} • ${accent.name} (3-color combo)",
-                    accent.primary
-                ) { selectedFolder = "theme" }
-
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(14.dp))
                 SectionHeader("Languages", Icons.Default.Language)
 
-                // App Language (English, Hindi/Roman, Bangla/Roman)
                 SettingsRow(
                     Icons.Default.Translate,
                     TWStrings.s(appLanguage, "app_language"),
@@ -868,7 +886,6 @@ fun AgentSettingsScreen(
                     accent.primary
                 ) { showAppLangDialog = true }
 
-                // Spoken Language (English, Hindi, Bangla, Malay)
                 SettingsRow(
                     Icons.Default.RecordVoiceOver,
                     TWStrings.s(appLanguage, "spoken_language"),
@@ -876,7 +893,6 @@ fun AgentSettingsScreen(
                     accent.secondary
                 ) { showSpokenLangDialog = true }
 
-                // Message & Reply Language (English, Hindi/Roman, Bangla/Roman)
                 SettingsRow(
                     Icons.Default.Sms,
                     TWStrings.s(appLanguage, "message_language"),
@@ -887,13 +903,179 @@ fun AgentSettingsScreen(
                 Spacer(Modifier.height(8.dp))
                 SectionHeader("Voice Persona", Icons.Default.Mic)
 
-                // Custom App-Themed Voice Selector (no default phone dropdown!)
                 SettingsRow(
                     Icons.Default.GraphicEq,
                     TWStrings.s(appLanguage, "assistant_voice"),
-                    "Current: $geminiVoice  •  Tap to preview & select",
+                    "Current: $geminiVoice  •  Tap to select",
                     accent.primary
                 ) { showVoiceDialog = true }
+            }
+
+            if (selectedFolder == "customize") {
+                SectionHeader("Customize TW", Icons.Default.Tune)
+
+                val personalityLabel = when (personalityId) {
+                    "friendly" -> "Friendly"
+                    "professional" -> "Professional"
+                    "concise" -> "Concise"
+                    "witty" -> "Witty"
+                    "caring" -> "Caring"
+                    "custom" -> "Custom"
+                    else -> "Butler (Jarvis)"
+                }
+                SettingsRow(
+                    Icons.Default.Psychology,
+                    "Personality",
+                    "Active: $personalityLabel  •  Tap to change tone & style",
+                    accent.primary
+                ) { showPersonalityDialog = true }
+
+                if (personalityId == "custom") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        color = accent.darkCard,
+                        border = BorderStroke(1.dp, accent.border)
+                    ) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Custom Personality Prompt", color = accent.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            OutlinedTextField(
+                                value = customPersonalityText,
+                                onValueChange = { customPersonalityText = it },
+                                placeholder = { Text("Describe how TW should talk and behave...") },
+                                minLines = 3,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            Button(
+                                onClick = {
+                                    SecureKeyStore.setCustomPersonality(context, customPersonalityText)
+                                    Toast.makeText(context, "Custom personality saved", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Save Personality", color = Color.Black, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+
+                val modeLabel = when (assistantModeId) {
+                    "fast" -> "Fast Direct"
+                    "deep" -> "Deep Thinking"
+                    "autonomous" -> "Autonomous Hands-Free"
+                    "coding" -> "Coding Expert"
+                    "study" -> "Study / Tutor"
+                    else -> "Balanced"
+                }
+                SettingsRow(
+                    Icons.Default.Speed,
+                    "Mode",
+                    "Active: $modeLabel  •  Tap to switch behavior",
+                    accent.secondary
+                ) { showModeDialog = true }
+
+                Spacer(Modifier.height(10.dp))
+                SectionHeader("Memory from Other Platform", Icons.Default.Memory)
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = accent.darkCard,
+                    border = BorderStroke(1.dp, accent.border)
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "Paste memories exported from ChatGPT, Gemini, Claude, or any AI app. TW will remember them across Voice Live and Chat.",
+                            color = DarkOnSurfaceVariant,
+                            fontSize = 11.5.sp
+                        )
+                        OutlinedTextField(
+                            value = externalMemoryText,
+                            onValueChange = { externalMemoryText = it },
+                            placeholder = { Text("e.g. My name is Noor. I prefer short answers in Hinglish. I am building Android apps...") },
+                            minLines = 5,
+                            maxLines = 10,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    SecureKeyStore.setExternalMemory(context, externalMemoryText)
+                                    Toast.makeText(context, "Memory saved (${externalMemoryText.trim().length} chars)", Toast.LENGTH_SHORT).show()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Save Memory", color = Color.Black, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    externalMemoryText = ""
+                                    SecureKeyStore.setExternalMemory(context, "")
+                                    Toast.makeText(context, "Imported memory cleared", Toast.LENGTH_SHORT).show()
+                                },
+                                border = BorderStroke(1.dp, accent.border)
+                            ) {
+                                Text("Clear", color = DarkOnSurfaceVariant)
+                            }
+                        }
+                        if (externalMemoryText.isNotBlank()) {
+                            Text(
+                                "${externalMemoryText.trim().length} / 4000 characters used",
+                                color = accent.primary,
+                                fontSize = 10.5.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showPersonalityDialog) {
+                TWSelectionDialog(
+                    title = "Select Personality",
+                    accent = accent,
+                    options = listOf(
+                        Triple("butler", "Butler (Jarvis)", "Calm, refined, sharp & loyal assistant"),
+                        Triple("friendly", "Friendly", "Warm, cheerful & conversational"),
+                        Triple("professional", "Professional", "Formal, clear & executive"),
+                        Triple("concise", "Concise", "Short, direct, zero fluff"),
+                        Triple("witty", "Witty", "Clever & lightly humorous"),
+                        Triple("caring", "Caring", "Gentle, patient & supportive"),
+                        Triple("custom", "Custom", "Write your own personality prompt")
+                    ),
+                    selectedId = personalityId,
+                    onSelect = { chosen ->
+                        personalityId = chosen
+                        SecureKeyStore.setPersonality(context, chosen)
+                        showPersonalityDialog = false
+                    },
+                    onDismiss = { showPersonalityDialog = false }
+                )
+            }
+
+            if (showModeDialog) {
+                TWSelectionDialog(
+                    title = "Select Mode",
+                    accent = accent,
+                    options = listOf(
+                        Triple("balanced", "Balanced", "Smart mix of speed and accuracy"),
+                        Triple("fast", "Fast Direct", "Quick replies & immediate action"),
+                        Triple("deep", "Deep Thinking", "Careful step-by-step reasoning"),
+                        Triple("autonomous", "Autonomous Hands-Free", "Full task automation with minimal talk"),
+                        Triple("coding", "Coding Expert", "Clean, production-ready code focus"),
+                        Triple("study", "Study / Tutor", "Clear explanations with simple examples")
+                    ),
+                    selectedId = assistantModeId,
+                    onSelect = { chosen ->
+                        assistantModeId = chosen
+                        SecureKeyStore.setAssistantMode(context, chosen)
+                        showModeDialog = false
+                    },
+                    onDismiss = { showModeDialog = false }
+                )
             }
 
             // Custom App-Themed Dialogs for Voice & Languages

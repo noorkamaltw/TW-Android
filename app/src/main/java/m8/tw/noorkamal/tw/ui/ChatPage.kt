@@ -746,12 +746,19 @@ fun ChatPage(
                                                 return@IconButton
                                             }
 
-                                            val promptMessages = messages.take(targetIndex).takeLast(20).map {
-                                                mapOf(
-                                                    "role" to if (it.speaker == "user") "user" else "assistant",
-                                                    "content" to it.text
-                                                )
+                                            val promptMessages = mutableListOf<Map<String, String>>()
+                                            val personaBlock = m8.tw.noorkamal.tw.security.SecureKeyStore.buildPersonalizationBlock(context)
+                                            if (personaBlock.isNotBlank()) {
+                                                promptMessages.add(mapOf("role" to "system", "content" to personaBlock))
                                             }
+                                            promptMessages.addAll(
+                                                messages.take(targetIndex).takeLast(20).map {
+                                                    mapOf(
+                                                        "role" to if (it.speaker == "user") "user" else "assistant",
+                                                        "content" to it.text
+                                                    )
+                                                }
+                                            )
 
                                             scope.launch {
                                                 sending = true
@@ -866,6 +873,11 @@ fun ChatPage(
                                         "content" to it.text
                                     )
                                 }.toMutableList()
+
+                                val personaBlock = m8.tw.noorkamal.tw.security.SecureKeyStore.buildPersonalizationBlock(context)
+                                if (personaBlock.isNotBlank()) {
+                                    promptMessages.add(0, mapOf("role" to "system", "content" to personaBlock))
+                                }
 
                                 // Automatically enrich time-sensitive / latest queries with live Google Search grounding!
                                 val needsLiveData = Regex(

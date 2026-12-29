@@ -34,7 +34,8 @@ class GeminiLiveClient(
     private val model: String = "gemini-3.8-live",
     private val voiceName: String = "Puck",
     private val spokenLanguage: String = "en",
-    private val messageLanguage: String = "en"
+    private val messageLanguage: String = "en",
+    private val personalizationBlock: String = ""
 ) {
 
     companion object {
@@ -380,8 +381,9 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
                         "- Primary SPOKEN voice response language: $spokenLangName.\n" +
                         "- Primary DRAFTED MESSAGE & REPLY language: $messageLangName.\n" +
                         "- Always follow these language preferences unless the user explicitly asks to switch for a specific request.\n\n"
+                    val personaPart = if (personalizationBlock.isNotBlank()) "$personalizationBlock\n\n" else ""
                     put("parts", JSONArray().put(JSONObject().put("text",
-                        "CURRENT LOCAL DATE & TIME ON USER'S PHONE: $liveDateTime\n\n$langGuidance$SYSTEM_PROMPT")))
+                        "CURRENT LOCAL DATE & TIME ON USER'S PHONE: $liveDateTime\n\n$langGuidance$personaPart$SYSTEM_PROMPT")))
                 })
 
                 // 37 Client Tools

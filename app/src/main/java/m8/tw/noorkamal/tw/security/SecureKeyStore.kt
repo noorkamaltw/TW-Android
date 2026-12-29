@@ -41,6 +41,10 @@ object SecureKeyStore {
     private const val KEY_APP_LANGUAGE = "app_ui_language"
     private const val KEY_SPOKEN_LANGUAGE = "spoken_voice_language"
     private const val KEY_MESSAGE_LANGUAGE = "message_reply_language"
+    private const val KEY_PERSONALITY = "tw_personality_id"
+    private const val KEY_CUSTOM_PERSONALITY = "tw_custom_personality"
+    private const val KEY_ASSISTANT_MODE = "tw_assistant_mode"
+    private const val KEY_EXTERNAL_MEMORY = "tw_external_memory"
 
     private fun getEncryptedPrefs(context: Context) = try {
         val masterKey = MasterKey.Builder(context)
@@ -336,5 +340,73 @@ object SecureKeyStore {
 
     fun setAutoRunOnUnlockEnabled(context: Context, enabled: Boolean) {
         getEncryptedPrefs(context).edit().putBoolean(KEY_AUTO_RUN_ON_UNLOCK, enabled).apply()
+    }
+
+    fun getPersonality(context: Context): String =
+        getEncryptedPrefs(context).getString(KEY_PERSONALITY, "butler") ?: "butler"
+
+    fun setPersonality(context: Context, id: String) {
+        getEncryptedPrefs(context).edit().putString(KEY_PERSONALITY, id).apply()
+    }
+
+    fun getCustomPersonality(context: Context): String =
+        getEncryptedPrefs(context).getString(KEY_CUSTOM_PERSONALITY, "") ?: ""
+
+    fun setCustomPersonality(context: Context, text: String) {
+        getEncryptedPrefs(context).edit().putString(KEY_CUSTOM_PERSONALITY, text.trim()).apply()
+    }
+
+    fun getAssistantMode(context: Context): String =
+        getEncryptedPrefs(context).getString(KEY_ASSISTANT_MODE, "balanced") ?: "balanced"
+
+    fun setAssistantMode(context: Context, mode: String) {
+        getEncryptedPrefs(context).edit().putString(KEY_ASSISTANT_MODE, mode).apply()
+    }
+
+    fun getExternalMemory(context: Context): String =
+        getEncryptedPrefs(context).getString(KEY_EXTERNAL_MEMORY, "") ?: ""
+
+    fun setExternalMemory(context: Context, text: String) {
+        getEncryptedPrefs(context).edit().putString(KEY_EXTERNAL_MEMORY, text.trim()).apply()
+    }
+
+    fun buildPersonalizationBlock(context: Context): String {
+        val personalityId = getPersonality(context)
+        val customPersona = getCustomPersonality(context)
+        val modeId = getAssistantMode(context)
+        val memory = getExternalMemory(context)
+
+        val personalityDesc = when (personalityId) {
+            "friendly" -> "Warm, friendly, cheerful, and supportive companion."
+            "professional" -> "Calm, formal, crisp, and executive assistant tone."
+            "concise" -> "Ultra-brief, direct, minimal words — zero fluff."
+            "witty" -> "Sharp, clever, lightly humorous with confident charm."
+            "caring" -> "Empathetic, patient, gentle, and reassuring."
+            "custom" -> customPersona.ifBlank { "Helpful, smart, loyal personal AI assistant." }
+            else -> "Refined, loyal, sharp, calm Iron-Man butler persona."
+        }
+
+        val modeDesc = when (modeId) {
+            "fast" -> "Fast Direct Mode: prioritize speed, short direct replies, immediate execution."
+            "deep" -> "Deep Thinking Mode: reason carefully step-by-step and give accurate, well-structured answers."
+            "autonomous" -> "Hands-Free Autonomous Mode: handle multi-step phone tasks end-to-end with minimal chatter."
+            "coding" -> "Coding Expert Mode: prioritize clean, production-ready code and architecture."
+            "study" -> "Study / Tutor Mode: explain concepts clearly with simple examples."
+            else -> "Balanced Mode: smart mix of speed, clarity, and helpfulness."
+        }
+
+        return buildString {
+            appendLine("USER CUSTOMIZATION:")
+            appendLine("- Personality: $personalityDesc")
+            appendLine("- Active Mode: $modeDesc")
+            if (personalityId == "custom" && customPersona.isNotBlank()) {
+                appendLine("- Custom Persona Instructions: $customPersona")
+            }
+            if (memory.isNotBlank()) {
+                appendLine()
+                appendLine("IMPORTED MEMORY FROM OTHER PLATFORMS (user profile & preferences — remember this across chats):")
+                appendLine(memory.take(4000))
+            }
+        }.trim()
     }
 }

@@ -192,7 +192,8 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
 
         val spokenLang = SecureKeyStore.getSpokenLanguage(context)
         val messageLang = SecureKeyStore.getMessageLanguage(context)
-        liveClient = GeminiLiveClient(apiKey, model, voice, spokenLang, messageLang).apply {
+        val personalization = SecureKeyStore.buildPersonalizationBlock(context)
+        liveClient = GeminiLiveClient(apiKey, model, voice, spokenLang, messageLang, personalization).apply {
             listener = this@GeminiLiveEngine
             connect()
         }
