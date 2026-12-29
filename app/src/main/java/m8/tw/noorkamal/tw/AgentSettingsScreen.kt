@@ -250,6 +250,7 @@ fun AgentSettingsScreen(
                         "butler" -> TWStrings.s(appLanguage, "folder_butler").uppercase()
                         "announce" -> TWStrings.s(appLanguage, "folder_announce").uppercase()
                         "theme" -> TWStrings.s(appLanguage, "folder_theme").uppercase()
+                        "languages" -> TWStrings.s(appLanguage, "folder_languages").uppercase()
                         "customize" -> TWStrings.s(appLanguage, "folder_customize").uppercase()
                         else -> TWStrings.s(appLanguage, "settings_title")
                     },
@@ -301,7 +302,8 @@ fun AgentSettingsScreen(
                     Triple("ai", TWStrings.s(appLanguage, "folder_ai"), TWStrings.s(appLanguage, "folder_ai_sub")) to Triple(Icons.Default.ElectricBolt, accent.secondary, "gemini groq openrouter api key model llm provider live"),
                     Triple("butler", TWStrings.s(appLanguage, "folder_butler"), TWStrings.s(appLanguage, "folder_butler_sub")) to Triple(Icons.Default.RecordVoiceOver, accent.glow, "wake word hey tw sound effects sms fallback unlock task"),
                     Triple("announce", TWStrings.s(appLanguage, "folder_announce"), TWStrings.s(appLanguage, "folder_announce_sub")) to Triple(Icons.Default.Campaign, accent.primary, "announce call message notification read voice toggle speaker"),
-                    Triple("theme", TWStrings.s(appLanguage, "folder_theme"), TWStrings.s(appLanguage, "folder_theme_sub")) to Triple(Icons.Default.Palette, accent.primary, "appearances appearance theme core arc reactor color combo voice language app spoken message hindi bangla english malay"),
+                    Triple("theme", TWStrings.s(appLanguage, "folder_theme"), TWStrings.s(appLanguage, "folder_theme_sub")) to Triple(Icons.Default.Palette, accent.primary, "appearances appearance theme core arc reactor color combo voice"),
+                    Triple("languages", TWStrings.s(appLanguage, "folder_languages"), TWStrings.s(appLanguage, "folder_languages_sub")) to Triple(Icons.Default.Language, accent.glow, "language languages bhasha app spoken message reply hindi bangla english malay malaysian"),
                     Triple("customize", TWStrings.s(appLanguage, "folder_customize"), TWStrings.s(appLanguage, "folder_customize_sub")) to Triple(Icons.Default.Tune, accent.secondary, "customize personality mode memory import chatgpt claude gemini persona")
                 )
                 val q = settingsSearch.trim().lowercase()
@@ -876,7 +878,18 @@ fun AgentSettingsScreen(
                     Text("Reset to Default Core & Color", color = accent.primary)
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(10.dp))
+                SectionHeader("Voice Persona", Icons.Default.Mic)
+
+                SettingsRow(
+                    Icons.Default.GraphicEq,
+                    TWStrings.s(appLanguage, "assistant_voice"),
+                    "Current: $geminiVoice  •  Tap to select",
+                    accent.primary
+                ) { showVoiceDialog = true }
+            }
+
+            if (selectedFolder == "languages") {
                 SectionHeader("Languages", Icons.Default.Language)
 
                 SettingsRow(
@@ -899,16 +912,6 @@ fun AgentSettingsScreen(
                     TWStrings.messageLangLabel(messageLanguage),
                     accent.glow
                 ) { showMsgLangDialog = true }
-
-                Spacer(Modifier.height(8.dp))
-                SectionHeader("Voice Persona", Icons.Default.Mic)
-
-                SettingsRow(
-                    Icons.Default.GraphicEq,
-                    TWStrings.s(appLanguage, "assistant_voice"),
-                    "Current: $geminiVoice  •  Tap to select",
-                    accent.primary
-                ) { showVoiceDialog = true }
             }
 
             if (selectedFolder == "customize") {
