@@ -15,6 +15,14 @@ android {
     }
 
     signingConfigs {
+        getByName("debug") {
+            val envKs = System.getenv("TW_DEBUG_KEYSTORE")
+            val ksFile = if (!envKs.isNullOrBlank()) file(envKs) else file("${System.getProperty("user.home")}/.android/debug.keystore")
+            storeFile = ksFile
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         create("release") {
             val keystoreProperties = Properties()
             val keystorePropertiesFile = rootProject.file("local.properties")
@@ -48,6 +56,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

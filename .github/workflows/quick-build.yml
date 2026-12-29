@@ -20,48 +20,55 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Restore Persistent Signing Keystore
+      - name: Restore & Verify Persistent Signing Keystore
         env:
           DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
         run: |
-          mkdir -p "$HOME/.android"
-          if [ -n "$DEBUG_KEYSTORE_B64" ]; then
-            echo "$DEBUG_KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
-            echo "Restored persistent debug.keystore for seamless in-place updates."
-          else
-            echo "WARNING: DEBUG_KEYSTORE_B64 secret missing; Gradle will generate a random keystore."
+          if [ -z "$DEBUG_KEYSTORE_B64" ]; then
+            echo "::error::DEBUG_KEYSTORE_B64 secret is missing! Refusing to generate a random keystore."
+            exit 1
           fi
+          KS_PATH="$GITHUB_WORKSPACE/tw-persistent.keystore"
+          echo "$DEBUG_KEYSTORE_B64" | tr -d '[:space:]' | base64 --decode > "$KS_PATH"
+          mkdir -p "$HOME/.android"
+          cp "$KS_PATH" "$HOME/.android/debug.keystore"
+          echo "TW_DEBUG_KEYSTORE=$KS_PATH" >> "$GITHUB_ENV"
+          echo "Keystore size: $(stat -c%s "$KS_PATH") bytes"
+          keytool -list -v -keystore "$KS_PATH" -storepass android -alias androiddebugkey | grep -E "Alias name:|Creation date:|SHA256:"
 
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
       - name: Build Debug APKs (Universal + ABI splits)
-        env:
-          TW_VERSION_CODE: ${{ github.run_number }}
         run: |
           export TW_VERSION_CODE=$((10 + ${{ github.run_number }}))
           export TW_VERSION_NAME="2.6.${{ github.run_number }}"
-          echo "Building versionName=$TW_VERSION_NAME (versionCode=$TW_VERSION_CODE)"
+          echo "Building versionName=$TW_VERSION_NAME (versionCode=$TW_VERSION_CODE) with keystore=$TW_DEBUG_KEYSTORE"
           ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-universal-debug.apk "app/build/outputs/apk/debug/TW-Android-universal-b${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/debug/app-universal-debug.apk "app/build/outputs/apk/debug/TW-Android.apk"
+          echo "=== VERIFYING APK SIGNING CERT ==="
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs "app/build/outputs/apk/debug/TW-Android.apk" | grep -E "Signer #1 certificate DN:|SHA-256 digest:"
+          fi
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: quick-build-apk
-          path: app/build/outputs/apk/debug/*.apk
+          path: app/build/outputs/apk/debug/TW-Android.apk
 
       - name: Create Release
         uses: softprops/action-gh-release@v1
         with:
           tag_name: quick-${{ github.run_number }}
-          name: TW Android v2.6.${{ github.run_number }} (Universal)
-          files: app/build/outputs/apk/debug/*.apk
+          name: TW Android v2.6.${{ github.run_number }}
+          files: app/build/outputs/apk/debug/TW-Android.apk
           body: |
             ## ⚡ TW Android v2.6.${{ github.run_number }}
 
-            - **Recommended APK (all phones):** `TW-Android-universal-b${{ github.run_number }}.apk`
-            - **Signing:** Persistent keystore (`DEBUG_KEYSTORE_B64`) — direct in-place updates without uninstalling!
+            - **Single Universal APK (all phones):** `TW-Android.apk`
+            - **Signing:** Explicitly locked & verified persistent keystore (`DEBUG_KEYSTORE_B64`) — in-place updates without uninstalling!
             - **Version Code:** `10 + ${{ github.run_number }}`
             - **Commit:** ${{ github.sha }}
         env:
