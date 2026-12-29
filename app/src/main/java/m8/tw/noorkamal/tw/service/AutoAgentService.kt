@@ -175,24 +175,23 @@ class AutoAgentService : AccessibilityService() {
      */
     fun setTextOnNode(node: AccessibilityNodeInfo, text: String): Boolean {
         return try {
-            // Focus the node first
-            node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            Thread.sleep(150)
-
-            // Clear existing text
-            val clearArgs = android.os.Bundle().apply {
-                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+            if (!node.isFocused) {
+                node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                Thread.sleep(35)
             }
-            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, clearArgs)
-            Thread.sleep(100)
 
-            // Set new text
+            // Set text directly in a single atomic call (ACTION_SET_TEXT replaces existing content!)
             val args = android.os.Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
             }
-            val setResult = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
-            setResult && node.text?.toString() == text
+            var setResult = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            if (!setResult) {
+                // Fallback: click to focus then retry
+                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                Thread.sleep(60)
+                setResult = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+            }
+            setResult
         } catch (e: Exception) {
             Log.e(TAG, "Set text failed", e)
             false

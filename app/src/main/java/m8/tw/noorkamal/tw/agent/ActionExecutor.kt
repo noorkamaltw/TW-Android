@@ -329,18 +329,21 @@ object ActionExecutor {
             return "❌ Selected node editable nahi hai (node $nodeId). Text enter nahi kiya."
         }
 
-        // Focus the exact requested field; stop if focus cannot be dispatched.
-        if (!service.clickNode(uiNode.nodeInfo)) {
-            return "❌ Specified text field focus nahi ho paya."
+        // Focus the exact requested field only if not already focused
+        val alreadyFocused = uiNode.focused || uiNode.nodeInfo.isFocused
+        if (!alreadyFocused) {
+            if (!service.clickNode(uiNode.nodeInfo)) {
+                return "❌ Specified text field focus nahi ho paya."
+            }
+            Thread.sleep(60)
         }
-        Thread.sleep(300)
 
         val fresh = UiTreeExtractor.extractTree(service.getRootNode())
         val field = fresh.firstOrNull {
             it.editable && it.bounds == uiNode.bounds
-        } ?: return "❌ Target field changed; inspect fresh screen."
+        } ?: uiNode
         val success = service.setTextOnNode(field.nodeInfo, text)
-        Thread.sleep(300)
+        Thread.sleep(70)
         val after = UiTreeExtractor.extractTree(service.getRootNode())
         val verified = after.any {
             it.editable && it.bounds == field.bounds &&
@@ -430,13 +433,19 @@ object ActionExecutor {
     // =========================================================================
     // App Launcher — Robust with multiple fallbacks
     // =========================================================================
-    private fun openAppByName(context: android.content.Context, appName: String): String {
-        val pm = context.packageManager
+    private data class CachedApp(val label: String, val normalizedLabel: String, val packageName: String, val activityName: String)
+    @Volatile private var cachedApps: List<CachedApp> = emptyList()
+    @Volatile private var cachedAppsAt: Long = 0L
+
+    private fun getCachedLaunchableApps(pm: PackageManager): List<CachedApp> {
+        val now = System.currentTimeMillis()
+        if (cachedApps.isNotEmpty() && now - cachedAppsAt < 60_000L) {
+            return cachedApps
+        }
         val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)
         }
-
-        val activities = try {
+        val raw = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 pm.queryIntentActivities(
                     launcherIntent,
@@ -450,39 +459,78 @@ object ActionExecutor {
             Log.e(TAG, "App query failed", e)
             emptyList()
         }
+        val built = raw.mapNotNull { info ->
+            runCatching {
+                val lbl = info.loadLabel(pm).toString()
+                CachedApp(
+                    label = lbl,
+                    normalizedLabel = lbl.lowercase().filter { it.isLetterOrDigit() },
+                    packageName = info.activityInfo.packageName,
+                    activityName = info.activityInfo.name
+                )
+            }.getOrNull()
+        }.distinctBy { it.packageName }
+        cachedApps = built
+        cachedAppsAt = now
+        return built
+    }
 
-        fun normalize(value: String) =
-            value.lowercase().filter { it.isLetterOrDigit() }
+    private fun openAppByName(context: android.content.Context, appName: String): String {
+        val pm = context.packageManager
+        fun normalize(value: String) = value.lowercase().filter { it.isLetterOrDigit() }
 
         val query = normalize(appName)
         if (query.isBlank()) return "❌ App name khali hai"
 
+        // Fast-path direct package launch for popular apps (zero PackageManager scan!)
+        val fastPackage = when (query) {
+            "whatsapp", "wa", "watsapp" -> "com.whatsapp"
+            "whatsappbusiness", "businesswhatsapp", "wabusiness", "w4b" -> "com.whatsapp.w4b"
+            "youtube", "yt" -> "com.google.android.youtube"
+            "chrome", "browser" -> "com.android.chrome"
+            "telegram", "tg" -> "org.telegram.messenger"
+            "instagram", "insta", "ig" -> "com.instagram.android"
+            "imo" -> "com.imo.android.imoim"
+            "settings", "setting" -> "com.android.settings"
+            "gmail", "mail" -> "com.google.android.gm"
+            "maps", "googlemaps" -> "com.google.android.apps.maps"
+            "playstore", "googleplay" -> "com.android.vending"
+            else -> null
+        }
+        if (fastPackage != null) {
+            val direct = pm.getLaunchIntentForPackage(fastPackage)
+            if (direct != null) {
+                direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(direct)
+                return "✅ '$appName' khol diya"
+            }
+        }
+
+        val activities = getCachedLaunchableApps(pm)
         val candidates = when (query) {
             "whatsappbusiness", "businesswhatsapp", "wabusiness", "w4b" ->
-                activities.filter { it.activityInfo.packageName == "com.whatsapp.w4b" }
-                    .ifEmpty { activities.filter { it.activityInfo.packageName == "com.whatsapp" } }
+                activities.filter { it.packageName == "com.whatsapp.w4b" }
+                    .ifEmpty { activities.filter { it.packageName == "com.whatsapp" } }
             "whatsapp", "wa", "watsapp" ->
-                activities.filter { it.activityInfo.packageName == "com.whatsapp" }
-                    .ifEmpty { activities.filter { it.activityInfo.packageName == "com.whatsapp.w4b" } }
+                activities.filter { it.packageName == "com.whatsapp" }
+                    .ifEmpty { activities.filter { it.packageName == "com.whatsapp.w4b" } }
             "youtube", "yt" ->
-                activities.filter { it.activityInfo.packageName.contains("youtube", true) }
+                activities.filter { it.packageName.contains("youtube", true) }
             "telegram", "tg" ->
-                activities.filter { it.activityInfo.packageName.contains("telegram", true) }
+                activities.filter { it.packageName.contains("telegram", true) }
             "insta", "ig" ->
-                activities.filter { it.activityInfo.packageName.contains("instagram", true) }
+                activities.filter { it.packageName.contains("instagram", true) }
             else -> {
                 val exact = activities.filter { info ->
-                    normalize(info.loadLabel(pm).toString()) == query ||
-                    normalize(info.activityInfo.packageName) == query
+                    info.normalizedLabel == query || normalize(info.packageName) == query
                 }
                 exact.ifEmpty {
                     activities.filter { info ->
-                        val lbl = normalize(info.loadLabel(pm).toString())
-                        lbl.contains(query) || info.activityInfo.packageName.lowercase().contains(query)
+                        info.normalizedLabel.contains(query) || info.packageName.lowercase().contains(query)
                     }
                 }
             }
-        }.distinctBy { it.activityInfo.packageName }
+        }
 
         if (candidates.isEmpty()) {
             Log.w(TAG, "No exact app match for '$appName'")
@@ -490,18 +538,18 @@ object ActionExecutor {
         }
 
         if (candidates.size > 1) {
-            val names = candidates.joinToString { it.loadLabel(pm).toString() }
+            val names = candidates.joinToString { it.label }
             return "⚠️ Multiple matching apps: $names. Exact app choose karein."
         }
 
         val resolved = candidates.single()
-        val label = resolved.loadLabel(pm).toString()
-        val packageName = resolved.activityInfo.packageName
+        val label = resolved.label
+        val packageName = resolved.packageName
 
         return try {
             val intent = pm.getLaunchIntentForPackage(packageName)
                 ?: Intent().apply {
-                    setClassName(packageName, resolved.activityInfo.name)
+                    setClassName(packageName, resolved.activityName)
                 }
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
@@ -568,7 +616,7 @@ object ActionExecutor {
             }
             .lastOrNull()
         if (copyButton != null && service.clickNode(copyButton.nodeInfo)) {
-            Thread.sleep(300)
+            Thread.sleep(150)
             val copied = clipboard.primaryClip?.getItemAt(0)?.coerceToText(ctx)?.toString()?.trim().orEmpty()
             return if (copied.isNotEmpty()) {
                 "✅ Copy button click kiya aur clipboard verified (${copied.take(60)})"
@@ -608,7 +656,7 @@ object ActionExecutor {
                 ?: UiTreeExtractor.findNodeByText(liveNodes, action.text ?: "")
             if (node != null) {
                 service.clickNode(node.nodeInfo)
-                Thread.sleep(200)
+                Thread.sleep(80)
             }
         }
 
@@ -633,9 +681,9 @@ object ActionExecutor {
             val cx = service.getScreenWidth() * 0.5f
             val cy = service.getScreenHeight() * 0.42f
             service.tapAt(cx, cy) // ensure terminal focus
-            Thread.sleep(120)
+            Thread.sleep(60)
             if (service.longPressAt(cx, cy)) {
-                Thread.sleep(550)
+                Thread.sleep(320)
                 val menuNodes = UiTreeExtractor.extractFromRoots(service.getAllWindowRoots())
                 val pasteOption = UiTreeExtractor.findNodeByText(menuNodes, "Paste")
                     ?: UiTreeExtractor.findNodeByText(menuNodes, "PASTE")

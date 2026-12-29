@@ -189,7 +189,7 @@ class GeminiLiveEngine(private val context: Context) : GeminiLiveClient.LiveList
                     onThinkingChanged?.invoke(true)
                 } else {
                     engineScope.launch {
-                        delay(300) // Allow room echo to clear before unmuting mic
+                        delay(120) // Fast turn handoff while avoiding immediate tail echo
                         isModelSpeaking.set(false)
                         withContext(Dispatchers.Main) {
                             if (isSessionActive.get()) {
@@ -586,7 +586,8 @@ AUTONOMOUS OPERATING DIRECTIVES:
                 }
             }
         }
-        engineScope.launch {
+        // Run tool execution on background thread so UI never freezes/lags
+        engineScope.launch(Dispatchers.Default) {
             onThinkingChanged?.invoke(true)
             executeToolCall(call)
         }
@@ -597,7 +598,15 @@ AUTONOMOUS OPERATING DIRECTIVES:
         flushTranscriptsToHistory()
 
         val service = AutoAgentService.instance
-        val currentNodes = if (service != null) UiTreeExtractor.extractFromRoots(service.getAllWindowRoots()) else emptyList()
+        val needsUiNodes = call.name in setOf(
+            "click_element", "type_text", "scroll", "tap_coordinates",
+            "clipboard_action", "read_screen", "analyze_current_screen", "long_press"
+        )
+        val currentNodes = if (service != null && needsUiNodes) {
+            UiTreeExtractor.extractFromRoots(service.getAllWindowRoots())
+        } else {
+            emptyList()
+        }
         val args = call.args
 
         val actionSummary = getHindiActionName(call.name, args)
@@ -1297,13 +1306,29 @@ AUTONOMOUS OPERATING DIRECTIVES:
             SoundEffectsManager.playErrorSound()
         }
 
-        // Screen transition / settle hone do
-        delay(400)
+        // Smart adaptive settle delay (instant actions skip long 400ms stall)
+        val settleMs = when (call.name) {
+            "open_app", "open_url" -> 280L
+            "click_element", "type_text", "scroll", "swipe", "drag_gesture", "tap_coordinates", "clipboard_action" -> 160L
+            else -> 60L
+        }
+        delay(settleMs)
 
-        // Nayi screen padho aur response bhejo
-        val freshRoot = service?.getRootNode()
-        val freshNodes = if (freshRoot != null) UiTreeExtractor.extractTree(freshRoot) else emptyList()
-        val freshUiJson = UiTreeExtractor.toJson(freshNodes)
+        // Only read fresh screen UI when relevant to next screen action
+        val skipUiRefresh = call.name in setOf(
+            "web_search", "toggle_flashlight", "set_volume", "toggle_dnd",
+            "toggle_auto_rotate", "media_control", "get_system_diagnostics",
+            "read_latest_otp", "get_recent_notifications", "search_contacts",
+            "write_file", "read_file", "list_directory", "manage_web_server",
+            "answer_incoming_call", "reject_incoming_call", "draft_reply_to_last", "send_draft_reply"
+        )
+        val freshUiJson = if (!skipUiRefresh) {
+            val freshRoot = service?.getRootNode()
+            val freshNodes = if (freshRoot != null) UiTreeExtractor.extractTree(freshRoot) else emptyList()
+            UiTreeExtractor.toJson(freshNodes)
+        } else {
+            "[]"
+        }
 
         val responseObj = JSONObject().apply {
             put("status", if (executionResult.startsWith("❌")) "error" else "success")

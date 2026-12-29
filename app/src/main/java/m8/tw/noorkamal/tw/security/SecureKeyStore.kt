@@ -46,37 +46,61 @@ object SecureKeyStore {
     private const val KEY_ASSISTANT_MODE = "tw_assistant_mode"
     private const val KEY_EXTERNAL_MEMORY = "tw_external_memory"
 
-    private fun getEncryptedPrefs(context: Context) = try {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
+    @Volatile
+    private var cachedPrefs: android.content.SharedPreferences? = null
+    @Volatile
+    private var cachedLegacyPrefs: android.content.SharedPreferences? = null
+    private val prefsLock = Any()
 
-        EncryptedSharedPreferences.create(
-            context,
-            PREFS_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-    } catch (e: Exception) {
-        Log.e(TAG, "Failed to create EncryptedSharedPreferences", e)
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private fun getEncryptedPrefs(context: Context): android.content.SharedPreferences {
+        cachedPrefs?.let { return it }
+        synchronized(prefsLock) {
+            cachedPrefs?.let { return it }
+            val appCtx = context.applicationContext
+            val created = try {
+                val masterKey = MasterKey.Builder(appCtx)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
+
+                EncryptedSharedPreferences.create(
+                    appCtx,
+                    PREFS_NAME,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to create EncryptedSharedPreferences", e)
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            }
+            cachedPrefs = created
+            return created
+        }
     }
 
-    private fun getLegacyPrefs(context: Context) = try {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
+    private fun getLegacyPrefs(context: Context): android.content.SharedPreferences {
+        cachedLegacyPrefs?.let { return it }
+        synchronized(prefsLock) {
+            cachedLegacyPrefs?.let { return it }
+            val appCtx = context.applicationContext
+            val created = try {
+                val masterKey = MasterKey.Builder(appCtx)
+                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                    .build()
 
-        EncryptedSharedPreferences.create(
-            context,
-            LEGACY_PREFS_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-    } catch (_: Exception) {
-        context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+                EncryptedSharedPreferences.create(
+                    appCtx,
+                    LEGACY_PREFS_NAME,
+                    masterKey,
+                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+                )
+            } catch (_: Exception) {
+                appCtx.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            }
+            cachedLegacyPrefs = created
+            return created
+        }
     }
 
     // =========================================================================
