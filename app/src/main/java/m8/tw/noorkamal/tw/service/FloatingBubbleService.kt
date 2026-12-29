@@ -261,8 +261,14 @@ class FloatingBubbleService : Service() {
                 }
             }
             onSessionEnded = {
+                val endedWhileStandby = isInStandby
+                val endedSeq = standbySeq
                 scope.launch(Dispatchers.Main) {
-                    DashboardChatBridge.updateCoreStatus(if (isInStandby) "STANDBY" else "TAP TO INITIALIZE")
+                    // Ignore stale session-end callbacks if user already resumed!
+                    if (endedSeq != standbySeq && !isInStandby) return@launch
+                    if (geminiLiveEngine?.isRunning() == true) return@launch
+
+                    DashboardChatBridge.updateCoreStatus(if (isInStandby || endedWhileStandby) "STANDBY" else "TAP TO INITIALIZE")
                     arcReactorView?.syncFromCatalog()
                     arcReactorView?.setState(ArcReactorView.State.IDLE)
                     animateBubble(false)
@@ -271,7 +277,7 @@ class FloatingBubbleService : Service() {
                         // In explicit Standby: fully release mic & stop recognition so music never pauses!
                         wakeWordDetector?.stop()
                     } else {
-                        wakeWordDetector?.resume(delayMs = 700L)
+                        wakeWordDetector?.resume(delayMs = 550L)
                     }
                 }
             }
@@ -291,6 +297,7 @@ class FloatingBubbleService : Service() {
         // Initialize background Hands-Free Wake Word detector ("Hey TW")
         wakeWordDetector = WakeWordDetector(applicationContext) { matchedKeyword ->
             scope.launch(Dispatchers.Main) {
+                if (isInStandby) return@launch
                 Log.d(TAG, "⚡ Wake word detected: $matchedKeyword")
                 SoundEffectsManager.playWakeSound()
                 vibratePattern(longArrayOf(0, 80, 50, 80))
@@ -304,6 +311,9 @@ class FloatingBubbleService : Service() {
                         arcReactorView?.setState(ArcReactorView.State.LISTENING)
                         animateBubble(true)
                         geminiLiveEngine?.startSession()
+                        if (geminiLiveEngine?.isRunning() != true) {
+                            wakeWordDetector?.resume(delayMs = 500L)
+                        }
                     }
                 } else {
                     if (!isListening && !isProcessingCommand) {
@@ -831,7 +841,10 @@ class FloatingBubbleService : Service() {
     // === Subtitle System ===
     // =========================================================================
 
+    @Volatile private var standbySeq = 0
+
     private fun toggleStandbyMode() {
+        standbySeq++
         if (!isInStandby) {
             // Enter FULL Standby: stop session + recording + WakeWordDetector so ZERO mic is held!
             isInStandby = true
@@ -847,11 +860,28 @@ class FloatingBubbleService : Service() {
             DashboardChatBridge.updateCoreStatus("STANDBY")
             addSubtitle("💤 Standby ON — mic released")
         } else {
-            // Resume from Standby: bring WakeWord listener & active state back
+            // Resume from Standby: IMMEDIATELY start live mic + fallback wake-word listener!
             isInStandby = false
-            DashboardChatBridge.updateCoreStatus("TAP TO INITIALIZE")
-            wakeWordDetector?.resume(delayMs = 200L)
-            addSubtitle("⚡ Standby OFF — ready")
+            SoundEffectsManager.playWakeSound()
+            val mode = SecureKeyStore.getEngineMode(applicationContext)
+            if (mode == SecureKeyStore.ENGINE_GEMINI_LIVE) {
+                wakeWordDetector?.pause()
+                DashboardChatBridge.updateCoreStatus("LISTENING")
+                arcReactorView?.syncFromCatalog()
+                arcReactorView?.setState(ArcReactorView.State.LISTENING)
+                animateBubble(true)
+                geminiLiveEngine?.startSession()
+                if (geminiLiveEngine?.isRunning() != true) {
+                    // If session couldn't start (e.g. missing key/accessibility), re-arm wake-word!
+                    wakeWordDetector?.resume(delayMs = 350L)
+                    DashboardChatBridge.updateCoreStatus("TAP TO INITIALIZE")
+                } else {
+                    addSubtitle("🎤 Mic ON — listening")
+                }
+            } else {
+                wakeWordDetector?.resume(delayMs = 200L)
+                addSubtitle("⚡ Standby OFF — say \"Hey TW\"")
+            }
         }
     }
 

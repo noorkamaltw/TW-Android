@@ -13,6 +13,7 @@ import android.speech.SpeechRecognizer
 import android.util.Log
 import m8.tw.noorkamal.tw.security.SecureKeyStore
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * WakeWordDetector — Background hands-free continuous wake-word listener.
@@ -43,10 +44,16 @@ class WakeWordDetector(
     private var speechRecognizer: SpeechRecognizer? = null
     private val isListeningActive = AtomicBoolean(false)
     private val isPaused = AtomicBoolean(false)
+    private val generation = AtomicInteger(0)
     private var useOnDevice = false
     private var consecutiveErrors = 0
 
     private var restartRunnable: Runnable? = null
+
+    private fun runOnMainSyncOrPost(action: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) action()
+        else mainHandler.post(action)
+    }
 
     fun start() {
         if (!SecureKeyStore.isWakeWordEnabled(context)) {
@@ -54,18 +61,25 @@ class WakeWordDetector(
             return
         }
 
-        if (isListeningActive.getAndSet(true)) return
+        if (isListeningActive.getAndSet(true) && !isPaused.get()) return
         isPaused.set(false)
+        consecutiveErrors = 0
+        useOnDevice = false
+        val gen = generation.incrementAndGet()
 
-        mainHandler.post {
-            initRecognizerAndListen()
+        runOnMainSyncOrPost {
+            if (gen == generation.get() && isListeningActive.get() && !isPaused.get()) {
+                initRecognizerAndListen()
+            }
         }
     }
 
     fun pause() {
         isPaused.set(true)
+        val gen = generation.incrementAndGet()
         cancelPendingRestart()
-        mainHandler.post {
+        runOnMainSyncOrPost {
+            if (gen != generation.get()) return@runOnMainSyncOrPost
             try {
                 // Fully destroy recognizer so Android releases the mic & audio focus immediately
                 // (prevents music/video playback from pausing on OEM ROMs).
@@ -81,38 +95,35 @@ class WakeWordDetector(
     fun resume(delayMs: Long = 0L) {
         if (!SecureKeyStore.isWakeWordEnabled(context)) return
         isPaused.set(false)
+        isListeningActive.set(true)
+        consecutiveErrors = 0
+        useOnDevice = false
+        val gen = generation.incrementAndGet()
         cancelPendingRestart()
-        if (!isListeningActive.get()) {
-            isListeningActive.set(true)
-            val r = Runnable {
-                if (isListeningActive.get() && !isPaused.get()) {
-                    initRecognizerAndListen()
-                }
-            }
-            restartRunnable = r
-            mainHandler.postDelayed(r, delayMs)
-            return
-        }
         val r = Runnable {
-            if (isListeningActive.get() && !isPaused.get()) {
+            if (gen == generation.get() && isListeningActive.get() && !isPaused.get()) {
                 initRecognizerAndListen()
             }
         }
         restartRunnable = r
-        mainHandler.postDelayed(r, delayMs)
+        if (delayMs <= 0L) runOnMainSyncOrPost { r.run() }
+        else mainHandler.postDelayed(r, delayMs)
     }
 
     fun stop() {
         isListeningActive.set(false)
         isPaused.set(true)
+        val gen = generation.incrementAndGet()
         cancelPendingRestart()
-        mainHandler.post {
+        runOnMainSyncOrPost {
+            if (gen != generation.get()) return@runOnMainSyncOrPost
             try {
                 speechRecognizer?.stopListening()
                 speechRecognizer?.cancel()
                 speechRecognizer?.destroy()
             } catch (_: Exception) {}
             speechRecognizer = null
+            restoreBeepStreams()
         }
     }
 
