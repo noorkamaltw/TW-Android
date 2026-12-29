@@ -70,6 +70,8 @@ fun AgentSettingsScreen(
     onCoreStyleChange: (CoreStyle) -> Unit = {},
     accent: ThemeAccent = TWThemeCatalog.activeAccent,
     onAccentChange: (ThemeAccent) -> Unit = {},
+    appLanguage: String = "en",
+    onAppLanguageChange: (String) -> Unit = {},
     initialFolder: String? = null
 ) {
     val context = LocalContext.current
@@ -179,9 +181,20 @@ fun AgentSettingsScreen(
     var wakeWordEnabled by remember { mutableStateOf(SecureKeyStore.isWakeWordEnabled(context)) }
     var soundEffectsEnabled by remember { mutableStateOf(SecureKeyStore.isSoundEffectsEnabled(context)) }
     var selectedFolder by remember(initialFolder) { mutableStateOf<String?>(initialFolder) }
+    var settingsSearch by remember { mutableStateOf("") }
+    var showVoiceDialog by remember { mutableStateOf(false) }
+    var showAppLangDialog by remember { mutableStateOf(false) }
+    var showSpokenLangDialog by remember { mutableStateOf(false) }
+    var showMsgLangDialog by remember { mutableStateOf(false) }
+    var spokenLanguage by remember { mutableStateOf(SecureKeyStore.getSpokenLanguage(context)) }
+    var messageLanguage by remember { mutableStateOf(SecureKeyStore.getMessageLanguage(context)) }
 
     val handleSettingsBack: () -> Unit = {
         when {
+            showVoiceDialog -> showVoiceDialog = false
+            showAppLangDialog -> showAppLangDialog = false
+            showSpokenLangDialog -> showSpokenLangDialog = false
+            showMsgLangDialog -> showMsgLangDialog = false
             showModelPicker -> showModelPicker = false
             geminiModelExpanded -> geminiModelExpanded = false
             geminiVoiceExpanded -> geminiVoiceExpanded = false
@@ -192,7 +205,8 @@ fun AgentSettingsScreen(
     }
 
     BackHandler(
-        enabled = showModelPicker || geminiModelExpanded ||
+        enabled = showVoiceDialog || showAppLangDialog || showSpokenLangDialog ||
+            showMsgLangDialog || showModelPicker || geminiModelExpanded ||
             geminiVoiceExpanded || providerExpanded || selectedFolder != null
     ) {
         handleSettingsBack()
@@ -201,47 +215,102 @@ fun AgentSettingsScreen(
     LaunchedEffect(Unit) { kotlinx.coroutines.delay(500); refreshKey++ }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = { TopAppBar(title = {}, colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)) }
+        containerColor = if (isDarkTheme) accent.darkBg else MaterialTheme.colorScheme.background,
+        topBar = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = handleSettingsBack) {
+                    Icon(
+                        imageVector = Icons.Default.ArrowBack,
+                        contentDescription = "Back",
+                        tint = accent.primary
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = when (selectedFolder) {
+                        "authority" -> TWStrings.s(appLanguage, "folder_authority").uppercase()
+                        "ai" -> TWStrings.s(appLanguage, "folder_ai").uppercase()
+                        "butler" -> TWStrings.s(appLanguage, "folder_butler").uppercase()
+                        "theme" -> TWStrings.s(appLanguage, "folder_theme").uppercase()
+                        "customize" -> TWStrings.s(appLanguage, "folder_customize").uppercase()
+                        else -> TWStrings.s(appLanguage, "settings_title")
+                    },
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = 1.6.sp,
+                    color = accent.primary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = 18.dp)
         ) {
-
+            // Top Settings Search Bar
             if (selectedFolder == null) {
-                SectionHeader("SETTINGS FOLDERS", Icons.Default.Folder)
-                SettingsRow(Icons.Default.Shield, "System Authority",
-                    "Permissions, device access and phone control", StarkCyan) {
-                    selectedFolder = "authority"
-                }
-                SettingsRow(Icons.Default.ElectricBolt, "AI Engine & API",
-                    "Gemini, Groq, API keys and model settings", TWSecondary) {
-                    selectedFolder = "ai"
-                }
-                SettingsRow(Icons.Default.RecordVoiceOver, "Butler Controls",
-                    "Hey TW wake word and sound effects", TWAccent) {
-                    selectedFolder = "butler"
-                }
-                SettingsRow(Icons.Default.Settings, "Theme",
-                    "Dark or Light appearance", StarkGold) {
-                    selectedFolder = "theme"
-                }
-                SettingsRow(Icons.Default.RecordVoiceOver, "Customize TW",
-                    "Assistant voice and customization", StarkCyan) {
-                    selectedFolder = "customize"
-                }
-            }
+                OutlinedTextField(
+                    value = settingsSearch,
+                    onValueChange = { settingsSearch = it },
+                    placeholder = { Text(TWStrings.s(appLanguage, "search_settings"), color = DarkOnSurfaceVariant) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = accent.primary) },
+                    trailingIcon = {
+                        if (settingsSearch.isNotEmpty()) {
+                            IconButton(onClick = { settingsSearch = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear", tint = DarkOnSurfaceVariant)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accent.primary,
+                        unfocusedBorderColor = accent.border,
+                        focusedContainerColor = accent.darkCard,
+                        unfocusedContainerColor = accent.darkCard,
+                        focusedTextColor = DarkOnSurface,
+                        unfocusedTextColor = DarkOnSurface
+                    )
+                )
 
-            if (selectedFolder != null) {
-                SettingsRow(Icons.Default.ArrowBack, "Back",
-                    "Return to previous screen", StarkCyan) {
-                    handleSettingsBack()
+                val allEntries = listOf(
+                    Triple("authority", TWStrings.s(appLanguage, "folder_authority"), TWStrings.s(appLanguage, "folder_authority_sub")) to Triple(Icons.Default.Shield, accent.primary, "permission accessibility shizuku admin overlay microphone notification call sms contacts camera smart lock extend unlock"),
+                    Triple("ai", TWStrings.s(appLanguage, "folder_ai"), TWStrings.s(appLanguage, "folder_ai_sub")) to Triple(Icons.Default.ElectricBolt, accent.secondary, "gemini groq openrouter api key model llm provider live"),
+                    Triple("butler", TWStrings.s(appLanguage, "folder_butler"), TWStrings.s(appLanguage, "folder_butler_sub")) to Triple(Icons.Default.RecordVoiceOver, accent.glow, "wake word hey tw sound effects auto read draft reply incoming call sms fallback unlock task"),
+                    Triple("theme", TWStrings.s(appLanguage, "folder_theme"), TWStrings.s(appLanguage, "folder_theme_sub")) to Triple(Icons.Default.Palette, accent.primary, "theme core arc reactor color dark light combo cyan red green purple gold"),
+                    Triple("customize", TWStrings.s(appLanguage, "folder_customize"), TWStrings.s(appLanguage, "folder_customize_sub")) to Triple(Icons.Default.Tune, accent.secondary, "voice language app spoken message hindi bangla english malay malaysian customize")
+                )
+                val q = settingsSearch.trim().lowercase()
+                val visible = if (q.isEmpty()) allEntries else allEntries.filter { (meta, extra) ->
+                    meta.second.lowercase().contains(q) || meta.third.lowercase().contains(q) || extra.third.contains(q)
                 }
-                Spacer(Modifier.height(12.dp))
+
+                if (visible.isEmpty()) {
+                    Text(
+                        TWStrings.s(appLanguage, "no_results"),
+                        color = DarkOnSurfaceVariant,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(vertical = 20.dp)
+                    )
+                } else {
+                    visible.forEach { (meta, extra) ->
+                        SettingsRow(extra.first, meta.second, meta.third, extra.second) {
+                            selectedFolder = meta.first
+                            settingsSearch = ""
+                        }
+                    }
+                }
             }
 
             if (selectedFolder == "authority") {
@@ -433,7 +502,8 @@ fun AgentSettingsScreen(
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                     shape = RoundedCornerShape(16.dp),
-                    color = DarkCard
+                    color = accent.darkCard,
+                    border = BorderStroke(1.dp, accent.border)
                 ) {
                     Column(Modifier.padding(16.dp)) {
                         Text(
@@ -541,7 +611,7 @@ fun AgentSettingsScreen(
                 title = "Auto-Read Messages & Draft Reply",
                 subtitle = "Speak sender + message from WhatsApp/Business/Telegram/IMO/SMS and draft a reply",
                 checked = autoReadDraft,
-                iconColor = StarkCyan
+                iconColor = accent.primary
             ) { enabled ->
                 autoReadDraft = enabled
                 SecureKeyStore.setAutoReadDraftEnabled(context, enabled)
@@ -565,7 +635,7 @@ fun AgentSettingsScreen(
                 title = "SMS Auto-Fallback (When Locked)",
                 subtitle = "If phone is locked at scheduled WhatsApp task time, send SMS automatically",
                 checked = smsFallback,
-                iconColor = StarkGold
+                iconColor = accent.secondary
             ) { enabled ->
                 smsFallback = enabled
                 SecureKeyStore.setSmsFallbackWhenLockedEnabled(context, enabled)
@@ -659,10 +729,10 @@ fun AgentSettingsScreen(
                                         Toast.makeText(context, "Core: ${style.label}", Toast.LENGTH_SHORT).show()
                                     },
                                 shape = RoundedCornerShape(14.dp),
-                                color = if (selected) accent.primary.copy(alpha = 0.16f) else DarkCard,
+                                color = if (selected) accent.primary.copy(alpha = 0.16f) else accent.darkCard,
                                 border = BorderStroke(
                                     if (selected) 1.6.dp else 1.dp,
-                                    if (selected) accent.primary else DarkCardBorder
+                                    if (selected) accent.primary else accent.border
                                 )
                             ) {
                                 Row(
@@ -717,28 +787,45 @@ fun AgentSettingsScreen(
                                         TWThemeCatalog.saveAccent(context, swatch)
                                     },
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (selected) swatch.primary.copy(alpha = 0.2f) else DarkCard,
+                                color = if (selected) swatch.primary.copy(alpha = 0.2f) else accent.darkCard,
                                 border = BorderStroke(
                                     if (selected) 1.8.dp else 1.dp,
-                                    if (selected) swatch.primary else DarkCardBorder
+                                    if (selected) swatch.primary else accent.border
                                 )
                             ) {
                                 Column(
                                     modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(26.dp)
-                                            .clip(CircleShape)
-                                            .background(swatch.primary)
-                                            .border(2.dp, swatch.secondary, CircleShape)
-                                    )
+                                    // 3-color combo swatch circle (Primary + Secondary + Dark Base)
+                                    Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(swatch.primary)
+                                                .border(1.5.dp, Color.White.copy(alpha = 0.6f), CircleShape)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(swatch.secondary)
+                                                .border(1.5.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .clip(CircleShape)
+                                                .background(swatch.darkCard)
+                                                .border(1.5.dp, swatch.primary.copy(alpha = 0.5f), CircleShape)
+                                        )
+                                    }
                                     Spacer(Modifier.height(5.dp))
                                     Text(
-                                        swatch.name.substringBefore(" "),
+                                        swatch.name,
                                         color = if (selected) swatch.primary else DarkOnSurface,
-                                        fontSize = 10.5.sp,
+                                        fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1
                                     )
@@ -768,60 +855,139 @@ fun AgentSettingsScreen(
             }
 
             if (selectedFolder == "customize") {
-                SectionHeader("Customize TW", Icons.Default.RecordVoiceOver)
+                SectionHeader("Customize TW", Icons.Default.Tune)
+
+                // Full-App Theme & Cores shortcut
                 SettingsRow(
                     Icons.Default.Palette,
-                    "Arc Reactor Cores & Colors",
-                    "${coreStyle.label} • ${accent.name} (${CoreStyle.entries.size} cores)",
+                    "Theme & Arc Reactor Cores",
+                    "${coreStyle.label} • ${accent.name} (3-color combo)",
                     accent.primary
-                ) {
-                    selectedFolder = "theme"
-                }
-                Spacer(Modifier.height(6.dp))
-                if (engineMode == SecureKeyStore.ENGINE_GEMINI_LIVE) {
-                // Gemini Live Voice Selector
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                    shape = RoundedCornerShape(16.dp), color = DarkCard
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("Assistant Voice", fontSize = 12.sp, color = DarkOnSurfaceVariant, fontWeight = FontWeight.Medium)
-                        Spacer(Modifier.height(6.dp))
-                        ExposedDropdownMenuBox(
-                            expanded = geminiVoiceExpanded,
-                            onExpandedChange = { geminiVoiceExpanded = it }
-                        ) {
-                            OutlinedTextField(
-                                value = geminiVoice,
-                                onValueChange = {},
-                                readOnly = true,
-                                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = geminiVoiceExpanded) },
-                                modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable, true),
-                                shape = RoundedCornerShape(12.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = TWPrimary,
-                                    unfocusedBorderColor = DarkSurfaceVariant
-                                )
-                            )
-                            ExposedDropdownMenu(
-                                expanded = geminiVoiceExpanded,
-                                onDismissRequest = { geminiVoiceExpanded = false }
-                            ) {
-                                geminiVoices.forEach { voice ->
-                                    DropdownMenuItem(
-                                        text = { Text(voice) },
-                                        onClick = {
-                                            geminiVoice = voice
-                                            SecureKeyStore.setGeminiVoice(context, voice)
-                                            geminiVoiceExpanded = false
-                                        }
-                                    )
-                                }
-                            }
+                ) { selectedFolder = "theme" }
+
+                Spacer(Modifier.height(8.dp))
+                SectionHeader("Languages", Icons.Default.Language)
+
+                // App Language (English, Hindi/Roman, Bangla/Roman)
+                SettingsRow(
+                    Icons.Default.Translate,
+                    TWStrings.s(appLanguage, "app_language"),
+                    TWStrings.appLangLabel(appLanguage),
+                    accent.primary
+                ) { showAppLangDialog = true }
+
+                // Spoken Language (English, Hindi, Bangla, Malay)
+                SettingsRow(
+                    Icons.Default.RecordVoiceOver,
+                    TWStrings.s(appLanguage, "spoken_language"),
+                    TWStrings.spokenLangLabel(spokenLanguage),
+                    accent.secondary
+                ) { showSpokenLangDialog = true }
+
+                // Message & Reply Language (English, Hindi/Roman, Bangla/Roman)
+                SettingsRow(
+                    Icons.Default.Sms,
+                    TWStrings.s(appLanguage, "message_language"),
+                    TWStrings.messageLangLabel(messageLanguage),
+                    accent.glow
+                ) { showMsgLangDialog = true }
+
+                Spacer(Modifier.height(8.dp))
+                SectionHeader("Voice Persona", Icons.Default.Mic)
+
+                // Custom App-Themed Voice Selector (no default phone dropdown!)
+                SettingsRow(
+                    Icons.Default.GraphicEq,
+                    TWStrings.s(appLanguage, "assistant_voice"),
+                    "Current: $geminiVoice  •  Tap to preview & select",
+                    accent.primary
+                ) { showVoiceDialog = true }
+            }
+
+            // Custom App-Themed Dialogs for Voice & Languages
+            if (showVoiceDialog) {
+                TWSelectionDialog(
+                    title = TWStrings.s(appLanguage, "select_voice"),
+                    accent = accent,
+                    options = geminiVoices.map { v ->
+                        val desc = when (v) {
+                            "Puck" -> "Upbeat, crisp & energetic"
+                            "Charon" -> "Calm, deep & authoritative"
+                            "Kore" -> "Warm, clear & natural"
+                            "Fenrir" -> "Bold, confident & steady"
+                            "Aoede" -> "Expressive & smooth"
+                            "Zephyr" -> "Bright, light & friendly"
+                            "Leda" -> "Gentle, composed & refined"
+                            else -> "Balanced assistant voice"
                         }
-                    }
-                }
-                }
+                        Triple(v, v, desc)
+                    },
+                    selectedId = geminiVoice,
+                    onSelect = { chosen ->
+                        geminiVoice = chosen
+                        SecureKeyStore.setGeminiVoice(context, chosen)
+                        showVoiceDialog = false
+                        Toast.makeText(context, "Voice set to $chosen", Toast.LENGTH_SHORT).show()
+                    },
+                    onDismiss = { showVoiceDialog = false }
+                )
+            }
+
+            if (showAppLangDialog) {
+                TWSelectionDialog(
+                    title = TWStrings.s(appLanguage, "app_language"),
+                    accent = accent,
+                    options = listOf(
+                        Triple("en", "English", "Clean default English interface"),
+                        Triple("hi_roman", "Hindi (Roman)", "Hindi written in English letters"),
+                        Triple("bn_roman", "Bangla (Roman)", "Bangla written in English letters")
+                    ),
+                    selectedId = appLanguage,
+                    onSelect = { chosen ->
+                        onAppLanguageChange(chosen)
+                        showAppLangDialog = false
+                    },
+                    onDismiss = { showAppLangDialog = false }
+                )
+            }
+
+            if (showSpokenLangDialog) {
+                TWSelectionDialog(
+                    title = TWStrings.s(appLanguage, "spoken_language"),
+                    accent = accent,
+                    options = listOf(
+                        Triple("en", "English", "Assistant speaks English"),
+                        Triple("hi", "Hindi", "Assistant speaks Hindi"),
+                        Triple("bn", "Bangla", "Assistant speaks Bangla"),
+                        Triple("ms", "Malay (Malaysian)", "Assistant speaks Bahasa Melayu")
+                    ),
+                    selectedId = spokenLanguage,
+                    onSelect = { chosen ->
+                        spokenLanguage = chosen
+                        SecureKeyStore.setSpokenLanguage(context, chosen)
+                        showSpokenLangDialog = false
+                    },
+                    onDismiss = { showSpokenLangDialog = false }
+                )
+            }
+
+            if (showMsgLangDialog) {
+                TWSelectionDialog(
+                    title = TWStrings.s(appLanguage, "message_language"),
+                    accent = accent,
+                    options = listOf(
+                        Triple("en", "English", "Auto-drafts & replies in English"),
+                        Triple("hi_roman", "Hindi (Roman)", "Auto-drafts in Roman Hindi"),
+                        Triple("bn_roman", "Bangla (Roman)", "Auto-drafts in Roman Bangla")
+                    ),
+                    selectedId = messageLanguage,
+                    onSelect = { chosen ->
+                        messageLanguage = chosen
+                        SecureKeyStore.setMessageLanguage(context, chosen)
+                        showMsgLangDialog = false
+                    },
+                    onDismiss = { showMsgLangDialog = false }
+                )
             }
 
             Spacer(Modifier.height(40.dp))
@@ -868,8 +1034,8 @@ private fun ProviderApiCard(
     Surface(
         modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
         shape = RoundedCornerShape(16.dp),
-        color = DarkCard,
-        border = BorderStroke(1.dp, DarkCardBorder)
+        color = TWThemeCatalog.activeAccent.darkCard,
+        border = BorderStroke(1.dp, TWThemeCatalog.activeAccent.border)
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(
@@ -965,6 +1131,78 @@ private fun ProviderApiCard(
                             )
                         } else {
                             Text("API Connect Test")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TWSelectionDialog(
+    title: String,
+    accent: ThemeAccent,
+    options: List<Triple<String, String, String>>,
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = accent.darkBg,
+            border = BorderStroke(1.5.dp, accent.primary.copy(alpha = 0.7f))
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        title.uppercase(),
+                        color = accent.primary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 1.4.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = DarkOnSurfaceVariant)
+                    }
+                }
+
+                options.forEach { (id, label, subtitle) ->
+                    val active = id == selectedId
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clickable { onSelect(id) },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (active) accent.primary.copy(alpha = 0.16f) else accent.darkCard,
+                        border = BorderStroke(
+                            if (active) 1.5.dp else 1.dp,
+                            if (active) accent.primary else accent.border
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    label,
+                                    color = if (active) accent.primary else DarkOnSurface,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(subtitle, color = DarkOnSurfaceVariant, fontSize = 11.sp)
+                            }
+                            if (active) {
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = accent.secondary, modifier = Modifier.size(20.dp))
+                            }
                         }
                     }
                 }
@@ -1114,21 +1352,23 @@ private fun CoreMiniPreview(
 
 @Composable
 private fun SectionHeader(text: String, icon: ImageVector) {
+    val active = TWThemeCatalog.activeAccent
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 12.dp, top = 8.dp)) {
-        Icon(icon, null, tint = StarkCyan, modifier = Modifier.size(18.dp))
+        Icon(icon, null, tint = active.primary, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
-        Text(text.uppercase(), fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 2.sp, color = StarkCyan)
+        Text(text.uppercase(), fontWeight = FontWeight.Bold, fontSize = 12.sp, letterSpacing = 2.sp, color = active.primary)
     }
 }
 
 @Composable
 private fun SettingsRow(icon: ImageVector, title: String, subtitle: String, iconColor: Color, onClick: () -> Unit) {
+    val active = TWThemeCatalog.activeAccent
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         shape = RoundedCornerShape(16.dp),
-        color = DarkCard,
-        border = BorderStroke(1.dp, DarkCardBorder)
+        color = active.darkCard,
+        border = BorderStroke(1.dp, active.border)
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(iconColor.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
@@ -1146,19 +1386,20 @@ private fun SettingsRow(icon: ImageVector, title: String, subtitle: String, icon
 
 @Composable
 private fun PermissionRow(icon: ImageVector, title: String, subtitle: String, isGranted: Boolean, onClick: () -> Unit) {
+    val active = TWThemeCatalog.activeAccent
     Surface(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         shape = RoundedCornerShape(16.dp),
-        color = DarkCard,
-        border = BorderStroke(1.dp, if (isGranted) StarkGreen.copy(alpha = 0.35f) else DarkCardBorder)
+        color = active.darkCard,
+        border = BorderStroke(1.dp, if (isGranted) StarkGreen.copy(alpha = 0.35f) else active.border)
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.size(40.dp).clip(RoundedCornerShape(12.dp))
-                    .background(if (isGranted) StarkGreen.copy(alpha = 0.15f) else StarkGold.copy(alpha = 0.15f)),
+                    .background(if (isGranted) StarkGreen.copy(alpha = 0.15f) else active.secondary.copy(alpha = 0.15f)),
                 contentAlignment = Alignment.Center
-            ) { Icon(icon, null, tint = if (isGranted) StarkGreen else StarkGold, modifier = Modifier.size(20.dp)) }
+            ) { Icon(icon, null, tint = if (isGranted) StarkGreen else active.secondary, modifier = Modifier.size(20.dp)) }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, fontWeight = FontWeight.Medium, fontSize = 15.sp, color = DarkOnSurface)
@@ -1169,7 +1410,7 @@ private fun PermissionRow(icon: ImageVector, title: String, subtitle: String, is
                     Icon(Icons.Default.Check, null, tint = StarkGreen, modifier = Modifier.size(16.dp))
                 }
             } else {
-                Box(Modifier.clip(RoundedCornerShape(8.dp)).background(StarkCyan).padding(horizontal = 14.dp, vertical = 6.dp)) {
+                Box(Modifier.clip(RoundedCornerShape(8.dp)).background(active.primary).padding(horizontal = 14.dp, vertical = 6.dp)) {
                     Text("Grant", color = Color.Black, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
@@ -1183,14 +1424,15 @@ private fun SwitchRow(
     title: String,
     subtitle: String,
     checked: Boolean,
-    iconColor: Color = StarkCyan,
+    iconColor: Color = TWThemeCatalog.activeAccent.primary,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val active = TWThemeCatalog.activeAccent
     Surface(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         shape = RoundedCornerShape(16.dp),
-        color = DarkCard,
-        border = BorderStroke(1.dp, DarkCardBorder)
+        color = active.darkCard,
+        border = BorderStroke(1.dp, active.border)
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -1210,7 +1452,7 @@ private fun SwitchRow(
                 onCheckedChange = onCheckedChange,
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
-                    checkedTrackColor = StarkCyan,
+                    checkedTrackColor = active.primary,
                     uncheckedTrackColor = DarkSurfaceVariant
                 )
             )

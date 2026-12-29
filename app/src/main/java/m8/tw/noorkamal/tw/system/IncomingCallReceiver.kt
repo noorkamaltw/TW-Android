@@ -109,7 +109,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
                     val sent = TWNotificationListenerService.replyTo(draft.notifKey, draft.draftText, context)
                     SmartVoiceHub.speak(
                         context,
-                        if (sent) "${draft.sender} ko reply bhej diya hai." else "Direct reply fail hua."
+                        if (sent) "Reply sent to ${draft.sender}." else "Direct reply failed."
                     )
                     if (sent) SmartVoiceHub.latestDraft = null
                 }
@@ -128,7 +128,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
                         .ifBlank { if (rawNumber.isNotBlank()) rawNumber else "Unknown caller" }
                     SmartVoiceHub.lastCallerLabel = callerName
 
-                    SmartVoiceHub.speak(context, "$callerName ka call aa raha hai. Uthana hai ya cut karna hai?")
+                    SmartVoiceHub.speak(context, "Incoming call from $callerName. Should I answer or decline it?")
                     postCallNotification(context, callerName)
                 } else {
                     SmartVoiceHub.isRinging = false
@@ -177,7 +177,7 @@ class IncomingCallReceiver : BroadcastReceiver() {
             val n = NotificationCompat.Builder(context, CALL_CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
                 .setContentTitle("Incoming Call: $caller")
-                .setContentText("Uthana hai ya cut karna hai?")
+                .setContentText("Answer or decline?")
                 .addAction(0, "ANSWER", ansPi)
                 .addAction(0, "CUT", rejPi)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

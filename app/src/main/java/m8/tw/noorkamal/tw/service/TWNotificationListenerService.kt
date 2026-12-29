@@ -286,7 +286,8 @@ class TWNotificationListenerService : NotificationListenerService() {
                 recentAnnounceDedup[dedupKey] = now
                 if (recentAnnounceDedup.size > 60) recentAnnounceDedup.clear()
 
-                val draftText = m8.tw.noorkamal.tw.system.SmartVoiceHub.generateSmartDraft(title, text)
+                val msgLang = m8.tw.noorkamal.tw.security.SecureKeyStore.getMessageLanguage(this)
+                val draftText = m8.tw.noorkamal.tw.system.SmartVoiceHub.generateSmartDraft(title, text, msgLang)
                 val draft = m8.tw.noorkamal.tw.system.SmartVoiceHub.DraftReply(
                     notifKey = sbn.key,
                     appName = appName,
@@ -296,8 +297,8 @@ class TWNotificationListenerService : NotificationListenerService() {
                 )
                 m8.tw.noorkamal.tw.system.SmartVoiceHub.latestDraft = draft
 
-                val speakMsg = "$appName par ${draft.sender} ka message aaya: ${draft.incomingText}. " +
-                    "Maine reply draft kiya hai: $draftText"
+                val speakMsg = "New message on $appName from ${draft.sender}: ${draft.incomingText}. " +
+                    "I drafted a reply: $draftText"
                 m8.tw.noorkamal.tw.system.SmartVoiceHub.speak(this, speakMsg)
                 if (replyAction != null) {
                     m8.tw.noorkamal.tw.system.IncomingCallReceiver.postDraftNotification(this, draft)

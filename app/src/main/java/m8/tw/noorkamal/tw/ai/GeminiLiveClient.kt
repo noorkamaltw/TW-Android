@@ -32,7 +32,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 class GeminiLiveClient(
     private val apiKey: String,
     private val model: String = "gemini-3.8-live",
-    private val voiceName: String = "Puck"
+    private val voiceName: String = "Puck",
+    private val spokenLanguage: String = "en",
+    private val messageLanguage: String = "en"
 ) {
 
     companion object {
@@ -361,8 +363,23 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
                 put("systemInstruction", JSONObject().apply {
                     val liveDateTime = java.text.SimpleDateFormat("EEEE, d MMMM yyyy HH:mm", java.util.Locale.ENGLISH)
                         .format(java.util.Date())
+                    val spokenLangName = when (spokenLanguage.lowercase()) {
+                        "hi" -> "Hindi (natural spoken Hindi)"
+                        "bn" -> "Bangla (natural spoken Bengali)"
+                        "ms" -> "Malay (natural Malaysian Malay)"
+                        else -> "English"
+                    }
+                    val messageLangName = when (messageLanguage.lowercase()) {
+                        "hi_roman" -> "Hindi written in Roman/Latin script (Hinglish)"
+                        "bn_roman" -> "Bangla written in Roman/Latin script (Banglish)"
+                        else -> "English"
+                    }
+                    val langGuidance = "USER LANGUAGE PREFERENCES (HIGH PRIORITY):\n" +
+                        "- Primary SPOKEN voice response language: $spokenLangName.\n" +
+                        "- Primary DRAFTED MESSAGE & REPLY language: $messageLangName.\n" +
+                        "- Always follow these language preferences unless the user explicitly asks to switch for a specific request.\n\n"
                     put("parts", JSONArray().put(JSONObject().put("text",
-                        "CURRENT LOCAL DATE & TIME ON USER'S PHONE: $liveDateTime\n\n$SYSTEM_PROMPT")))
+                        "CURRENT LOCAL DATE & TIME ON USER'S PHONE: $liveDateTime\n\n$langGuidance$SYSTEM_PROMPT")))
                 })
 
                 // 37 Client Tools

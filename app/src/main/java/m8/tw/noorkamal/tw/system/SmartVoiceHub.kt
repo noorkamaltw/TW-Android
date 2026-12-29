@@ -74,8 +74,14 @@ object SmartVoiceHub {
 
     private fun configureTts(ctx: Context) {
         try {
-            val lang = SecureKeyStore.getDefaultLanguage(ctx)
-            val locale = Locale.Builder().setLanguage(lang.ifBlank { "hi" }).setRegion("IN").build()
+            val lang = SecureKeyStore.getSpokenLanguage(ctx)
+            val region = when (lang) {
+                "ms" -> "MY"
+                "bn" -> "IN"
+                "hi" -> "IN"
+                else -> "US"
+            }
+            val locale = Locale.Builder().setLanguage(lang.ifBlank { "en" }).setRegion(region).build()
             tts?.setLanguage(locale)
             tts?.setAudioAttributes(
                 AudioAttributes.Builder()
@@ -94,24 +100,34 @@ object SmartVoiceHub {
         }
     }
 
-    fun generateSmartDraft(sender: String, incomingText: String): String {
+    fun generateSmartDraft(sender: String, incomingText: String, msgLang: String = "en"): String {
         val low = incomingText.lowercase(Locale.ROOT)
         val name = sender.trim().take(24)
-        return when {
-            Regex("(kahan ho|where are you|kidhar)").containsMatchIn(low) ->
-                "Main abhi yahin hoon $name, thodi der me batata hoon."
-            Regex("(call|phone|baat)").containsMatchIn(low) ->
-                "Abhi busy hoon $name, free hoke call karta hoon."
-            Regex("(milte|meet|aate|aa jao)").containsMatchIn(low) ->
-                "Haan $name, confirm karke batata hoon."
-            Regex("\\b(hi|hello|hey|namaste|salam|good morning|gm)\\b").containsMatchIn(low) ->
-                "Hello $name! Bolo, kya haal hai?"
-            Regex("(kaise ho|how are you|kya chal)").containsMatchIn(low) ->
-                "Main theek hoon $name, tum batao?"
-            low.contains("?") || low.contains("kya") || low.contains("kab") ->
-                "Haan $name, check karke abhi reply deta hoon."
-            else ->
-                "Okay $name, maine message dekh liya."
+        return when (msgLang) {
+            "hi_roman" -> when {
+                Regex("(kahan ho|where are you|kidhar)").containsMatchIn(low) -> "Main abhi yahin hoon $name, thodi der me batata hoon."
+                Regex("(call|phone|baat)").containsMatchIn(low) -> "Abhi busy hoon $name, free hoke call karta hoon."
+                Regex("(milte|meet|aate|aa jao)").containsMatchIn(low) -> "Haan $name, confirm karke batata hoon."
+                Regex("\\b(hi|hello|hey|namaste|salam|gm)\\b").containsMatchIn(low) -> "Hello $name! Bolo, kaise ho?"
+                low.contains("?") -> "Haan $name, check karke reply deta hoon."
+                else -> "Okay $name, maine message dekh liya."
+            }
+            "bn_roman" -> when {
+                Regex("(kothay|kahan|where)").containsMatchIn(low) -> "Ami ekhon ekhanei achi $name, ektu por janacchi."
+                Regex("(call|phone|kotha)").containsMatchIn(low) -> "Ekhon ektu busy achi $name, free hoye call korbo."
+                Regex("(dekha|meet|ashbo)").containsMatchIn(low) -> "Hya $name, confirm kore janacchi."
+                Regex("\\b(hi|hello|hey|salam|gm)\\b").containsMatchIn(low) -> "Hello $name! Kemon acho?"
+                low.contains("?") -> "Hya $name, dekhe reply dicchi."
+                else -> "Thik ache $name, message dekhechi."
+            }
+            else -> when {
+                Regex("(where are you|kahan ho|kothay)").containsMatchIn(low) -> "I'm right here $name, I'll update you shortly."
+                Regex("(call|phone)").containsMatchIn(low) -> "I'm a bit busy right now $name, I'll call you back soon."
+                Regex("(meet|milte|dekha)").containsMatchIn(low) -> "Sounds good $name, let me confirm and get back to you."
+                Regex("\\b(hi|hello|hey|gm|good morning)\\b").containsMatchIn(low) -> "Hello $name! How are you doing?"
+                low.contains("?") -> "Got it $name, I'll check and reply shortly."
+                else -> "Okay $name, I saw your message."
+            }
         }
     }
 

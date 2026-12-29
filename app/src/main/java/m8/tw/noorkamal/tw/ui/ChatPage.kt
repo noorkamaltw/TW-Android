@@ -1,5 +1,8 @@
 package m8.tw.noorkamal.tw.ui
 
+import m8.tw.noorkamal.tw.ui.theme.TWStrings
+import m8.tw.noorkamal.tw.ui.theme.TWThemeCatalog
+import m8.tw.noorkamal.tw.ui.theme.ThemeAccent
 import m8.tw.noorkamal.tw.system.FileManagerBridge
 import m8.tw.noorkamal.tw.system.LocalWebServer
 import m8.tw.noorkamal.tw.task.NaturalTaskParser
@@ -81,7 +84,11 @@ private data class ChatUiMessage(
 )
 
 @Composable
-fun ChatPage(onBack: () -> Unit) {
+fun ChatPage(
+    onBack: () -> Unit,
+    accent: ThemeAccent = TWThemeCatalog.activeAccent,
+    appLanguage: String = "en"
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { ConversationHistoryStore.getInstance(context) }
@@ -142,9 +149,9 @@ fun ChatPage(onBack: () -> Unit) {
     }
 
 
-    val bg = MaterialTheme.colorScheme.background
-    val panel = MaterialTheme.colorScheme.surface
-    val cyan = MaterialTheme.colorScheme.primary
+    val bg = accent.darkBg
+    val panel = accent.darkCard
+    val cyan = accent.primary
 
     BackHandler(enabled = showHistory) { showHistory = false }
 
@@ -239,13 +246,13 @@ fun ChatPage(onBack: () -> Unit) {
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "SMART AUTO TASK",
+                            TWStrings.s(appLanguage, "smart_task"),
                             color = cyan,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            "Hindi / Hinglish / English me seedha likho — TW khud time aur action samjhega.",
+                            TWStrings.s(appLanguage, "smart_task_sub"),
                             color = Color.LightGray,
                             fontSize = 11.5.sp
                         )
@@ -268,9 +275,9 @@ fun ChatPage(onBack: () -> Unit) {
                     value = smartTaskInput,
                     onValueChange = { smartTaskInput = it },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
-                    label = { Text("Task likho (e.g. suba 6 baje brother ko msg hi lekar send kar dena)") },
+                    label = { Text("Task (e.g. tomorrow 6 am message brother hi)") },
                     placeholder = {
-                        Text("Examples:\n• suba 6 baje brother ko msg hi lekar send kar dena\n• 10 min baad Rahul ko call lagao\n• kal 9 am Papa ko SMS: good morning")
+                        Text("Examples:\n• tomorrow 6 am message brother hi\n• in 10 min call Rahul\n• 9 am SMS Dad: good morning")
                     },
                     minLines = 3
                 )
@@ -369,7 +376,7 @@ fun ChatPage(onBack: () -> Unit) {
                         Text("AUTO-DETECTED PLAN", color = cyan, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                         Text(preview.summary, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Time: ${preview.humanTime}  •  Mode: Direct Auto-Run (bina extra popup)",
+                            "Time: ${preview.humanTime}  •  Mode: Direct Auto-Run (no popup)",
                             color = Color(0xFF7FFFD4),
                             fontSize = 11.5.sp
                         )
@@ -384,7 +391,7 @@ fun ChatPage(onBack: () -> Unit) {
                     Button(
                         onClick = {
                             if (smartTaskInput.isBlank()) {
-                                status = "Pehle task likho (jaise: suba 6 baje brother ko msg hi send kar dena)."
+                                status = "Write a task first (e.g., send hi to brother at 6 AM tomorrow)."
                                 return@Button
                             }
                             val parsed = NaturalTaskParser.parse(smartTaskInput, taskPlatform, forcedScheduleAt)
@@ -405,7 +412,7 @@ fun ChatPage(onBack: () -> Unit) {
                                     forcedScheduleAt = null
                                     tasksRefreshKey++
                                 } else {
-                                    status = "Task save nahi ho paya."
+                                    status = "Failed to save task."
                                 }
                             }
                         },
@@ -423,7 +430,7 @@ fun ChatPage(onBack: () -> Unit) {
                     OutlinedButton(
                         onClick = {
                             if (smartTaskInput.isBlank()) {
-                                status = "Pehle task likho."
+                                status = "Write a task first."
                                 return@OutlinedButton
                             }
                             val parsed = NaturalTaskParser.parse(smartTaskInput, taskPlatform, null)
@@ -439,7 +446,7 @@ fun ChatPage(onBack: () -> Unit) {
                                 }
                                 if (taskId != null) {
                                     TaskScheduler.runNow(context, taskId)
-                                    status = "Abhi run ho raha hai: ${parsed.summary}"
+                                    status = "Running now: ${parsed.summary}"
                                     smartTaskInput = ""
                                     forcedScheduleAt = null
                                     tasksRefreshKey++
@@ -454,14 +461,14 @@ fun ChatPage(onBack: () -> Unit) {
                 if (status.isNotBlank()) {
                     Text(
                         status,
-                        color = if (status.startsWith("Saved") || status.startsWith("Abhi") || status.startsWith("Purane")) Color(0xFF7FFFD4) else Color(0xFFFFA6A6),
+                        color = if (status.startsWith("Saved") || status.startsWith("Running") || status.startsWith("Cleared")) Color(0xFF7FFFD4) else Color(0xFFFFA6A6),
                         fontSize = 12.sp
                     )
                 }
 
                 // Helpful exact alarm / lockscreen note
                 Text(
-                    "Note: AlarmManager exact wake-up use hota hai. SMS & Phone Call bina unlock ke chal jate hain. WhatsApp/Business messages ke liye screen unlocked honi chahiye aur Battery Optimization 'Unrestricted' rakhein.",
+                    "Note: Uses exact AlarmManager wake-up. SMS & Calls run even when locked. For WhatsApp/Business messages keep Battery Optimization 'Unrestricted'.",
                     color = Color.Gray,
                     fontSize = 10.5.sp
                 )
@@ -485,7 +492,7 @@ fun ChatPage(onBack: () -> Unit) {
                 }
 
                 if (taskList.isEmpty()) {
-                    Text("Koi task saved nahi hai.", color = Color.Gray, fontSize = 12.5.sp)
+                    Text("No tasks saved yet.", color = Color.Gray, fontSize = 12.5.sp)
                 } else {
                     taskList.forEach { task ->
                         val (type, target, msg) = NaturalTaskParser.ParsedTask.decodeDetails(task.details, task.platform)
@@ -559,13 +566,13 @@ fun ChatPage(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "CODING WORKSPACE",
+                    TWStrings.s(appLanguage, "coding_title"),
                     color = cyan,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "Idea likho — TW code generate karke /sdcard/Download/TWProjects/ me save aur localhost par host kar sakta hai.",
+                    TWStrings.s(appLanguage, "coding_sub"),
                     color = Color.LightGray,
                     fontSize = 11.5.sp
                 )
@@ -627,7 +634,7 @@ fun ChatPage(onBack: () -> Unit) {
                         enabled = !codeGenerating,
                         onClick = {
                             if (codePrompt.isBlank()) {
-                                codeStatus = "Pehle apna idea likho ya template tap karo."
+                                codeStatus = "Enter your idea first or tap a template."
                                 return@Button
                             }
                             scope.launch {
@@ -645,14 +652,14 @@ fun ChatPage(onBack: () -> Unit) {
                                 )
                                 codeGenerating = false
                                 if (res.isNullOrBlank()) {
-                                    codeStatus = "AI reply nahi mila. Settings → AI Engine me API key check karein."
+                                    codeStatus = "No AI reply. Check your API key in Settings → AI Engine."
                                 } else {
                                     val cleaned = res
                                         .replace(Regex("^```[a-zA-Z0-9]*\\s*"), "")
                                         .replace(Regex("\\s*```$"), "")
                                         .trim()
                                     generatedCode = cleaned
-                                    codeStatus = "Code ready! Ab SAVE FILE ya COPY dabao."
+                                    codeStatus = "Code ready! Tap SAVE FILE or COPY."
                                 }
                             }
                         },
@@ -679,18 +686,18 @@ fun ChatPage(onBack: () -> Unit) {
                 ) {
                     OutlinedButton(onClick = {
                         if (generatedCode.isBlank()) {
-                            codeStatus = "Copy karne ke liye code khaali hai."
+                            codeStatus = "Code is empty — nothing to copy."
                             return@OutlinedButton
                         }
                         val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cb.setPrimaryClip(ClipData.newPlainText(codeFileName, generatedCode))
-                        codeStatus = "Code clipboard me copy ho gaya!"
+                        codeStatus = "Code copied to clipboard!"
                     }) {
                         Text("COPY", color = Color.White, fontSize = 11.5.sp)
                     }
                     OutlinedButton(onClick = {
                         if (generatedCode.isBlank()) {
-                            codeStatus = "Save karne se pehle code generate ya paste karo."
+                            codeStatus = "Generate or paste code before saving."
                             return@OutlinedButton
                         }
                         val proj = codeProject.ifBlank { "my_app" }
@@ -767,7 +774,7 @@ fun ChatPage(onBack: () -> Unit) {
                     onValueChange = { generatedCode = it },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 210.dp),
                     label = { Text("Code Editor ($codeFileName)") },
-                    placeholder = { Text("Generated code yahan dikhega — aap edit bhi kar sakte ho...") },
+                    placeholder = { Text("Generated code will appear here — you can also edit it...") },
                     minLines = 8,
                     textStyle = LocalTextStyle.current.copy(
                         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,

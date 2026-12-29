@@ -38,6 +38,9 @@ object SecureKeyStore {
     private const val KEY_CALL_ANNOUNCER = "incoming_call_announcer_enabled"
     private const val KEY_SMS_LOCK_FALLBACK = "sms_lock_fallback_enabled"
     private const val KEY_AUTO_RUN_ON_UNLOCK = "auto_run_on_unlock_enabled"
+    private const val KEY_APP_LANGUAGE = "app_ui_language"
+    private const val KEY_SPOKEN_LANGUAGE = "spoken_voice_language"
+    private const val KEY_MESSAGE_LANGUAGE = "message_reply_language"
 
     private fun getEncryptedPrefs(context: Context) = try {
         val masterKey = MasterKey.Builder(context)
@@ -252,7 +255,31 @@ object SecureKeyStore {
     }
 
     fun getDefaultLanguage(context: Context): String {
-        return getEncryptedPrefs(context).getString(KEY_AI_LANGUAGE, "hi") ?: "hi"
+        return getEncryptedPrefs(context).getString(KEY_AI_LANGUAGE, "en") ?: "en"
+    }
+
+    fun getAppLanguage(context: Context): String =
+        getEncryptedPrefs(context).getString(KEY_APP_LANGUAGE, "en") ?: "en"
+
+    fun setAppLanguage(context: Context, lang: String) {
+        getEncryptedPrefs(context).edit().putString(KEY_APP_LANGUAGE, lang).apply()
+    }
+
+    fun getSpokenLanguage(context: Context): String =
+        getEncryptedPrefs(context).getString(KEY_SPOKEN_LANGUAGE, "en") ?: "en"
+
+    fun setSpokenLanguage(context: Context, lang: String) {
+        getEncryptedPrefs(context).edit()
+            .putString(KEY_SPOKEN_LANGUAGE, lang)
+            .putString(KEY_AI_LANGUAGE, lang)
+            .apply()
+    }
+
+    fun getMessageLanguage(context: Context): String =
+        getEncryptedPrefs(context).getString(KEY_MESSAGE_LANGUAGE, "en") ?: "en"
+
+    fun setMessageLanguage(context: Context, lang: String) {
+        getEncryptedPrefs(context).edit().putString(KEY_MESSAGE_LANGUAGE, lang).apply()
     }
 
     fun setAgentEnabled(context: Context, enabled: Boolean) {

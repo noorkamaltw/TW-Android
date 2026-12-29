@@ -68,13 +68,15 @@ import java.util.*
 fun StarkDashboardScreen(
     onNavigateToProtocols: () -> Unit,
     onNavigateToSettings: () -> Unit,
+    onNavigateToSettingsFolder: (String) -> Unit = { onNavigateToSettings() },
     onNavigateToChat: () -> Unit,
     isDarkTheme: Boolean,
     onThemeChange: (Boolean) -> Unit,
     coreStyle: CoreStyle = TWThemeCatalog.activeCoreStyle,
     onCoreStyleChange: (CoreStyle) -> Unit = {},
     accent: ThemeAccent = TWThemeCatalog.activeAccent,
-    onAccentChange: (ThemeAccent) -> Unit = {}
+    onAccentChange: (ThemeAccent) -> Unit = {},
+    appLanguage: String = "en"
 ) {
     val context = LocalContext.current
     var isCameraActive by remember { mutableStateOf(false) }
@@ -163,7 +165,7 @@ fun StarkDashboardScreen(
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .background(DarkBackground)
+            .background(if (isDarkTheme) accent.darkBg else MaterialTheme.colorScheme.background)
             .drawBehind {
                 // Subtle holographic grid lines
                 val step = 40.dp.toPx()
@@ -205,14 +207,14 @@ fun StarkDashboardScreen(
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(DarkCard)
-                        .border(2.dp, StarkCyan, CircleShape),
+                        .background(accent.darkCard)
+                        .border(2.dp, accent.primary, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
                             .size(39.dp)
-                            .border(1.dp, StarkGold, CircleShape),
+                            .border(1.dp, accent.secondary, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -220,14 +222,14 @@ fun StarkDashboardScreen(
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Black,
                             fontStyle = FontStyle.Italic,
-                            color = StarkCyan,
+                            color = accent.primary,
                             letterSpacing = (-1).sp
                         )
                     }
                     Text(
                         text = "♛",
                         fontSize = 11.sp,
-                        color = StarkGold,
+                        color = accent.secondary,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .offset(x = 2.dp, y = (-3).dp)
@@ -243,7 +245,7 @@ fun StarkDashboardScreen(
                         fontWeight = FontWeight.Black,
                         fontStyle = FontStyle.Italic,
                         letterSpacing = 0.4.sp,
-                        color = StarkCyan,
+                        color = accent.primary,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -253,7 +255,7 @@ fun StarkDashboardScreen(
                         fontSize = 8.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.3.sp,
-                        color = StarkGold,
+                        color = accent.secondary,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -270,16 +272,29 @@ fun StarkDashboardScreen(
                 }
             }
 
-            IconButton(
-                onClick = { Toast.makeText(context, "Profile feature is separate and will be added here", Toast.LENGTH_SHORT).show() },
-                modifier = Modifier.size(44.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.AccountCircle,
-                    contentDescription = "Profile",
-                    tint = StarkGold,
-                    modifier = Modifier.size(27.dp)
-                )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = onNavigateToSettings,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Settings",
+                        tint = accent.primary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { Toast.makeText(context, "Profile section coming in a future update", Toast.LENGTH_SHORT).show() },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AccountCircle,
+                        contentDescription = "Profile",
+                        tint = accent.secondary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             }
         }
 
@@ -295,11 +310,11 @@ fun StarkDashboardScreen(
                 .clip(RoundedCornerShape(24.dp))
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(DarkSurfaceVariant, DarkCard, DarkBackground),
+                        colors = listOf(accent.darkSurface, accent.darkCard, accent.darkBg),
                         radius = 600f
                     )
                 )
-                .border(1.dp, DarkCardBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, accent.border, RoundedCornerShape(24.dp))
                 .padding(vertical = 28.dp, horizontal = 20.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -354,7 +369,7 @@ Column(
                 Spacer(Modifier.height(18.dp))
 
                 Text(
-                    text = if (isBubbleActive) coreStatus else "TAP TO INITIALIZE",
+                    text = if (isBubbleActive) coreStatus else TWStrings.s(appLanguage, "tap_init"),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 2.sp,
@@ -364,7 +379,7 @@ Column(
                 Spacer(Modifier.height(4.dp))
 
                 Text(
-                    text = if (isBubbleActive) "Awaiting voice command or \"Hey TW\"" else "Tap reactor or switch below to activate",
+                    text = if (isBubbleActive) TWStrings.s(appLanguage, "awaiting_cmd") else TWStrings.s(appLanguage, "tap_activate"),
                     fontSize = 12.sp,
                     color = DarkOnSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -390,8 +405,8 @@ Spacer(Modifier.height(20.dp))
                 .fillMaxWidth()
                 .weight(1f),
             shape = RoundedCornerShape(18.dp),
-            color = DarkCard.copy(alpha = 0.98f),
-            border = BorderStroke(1.dp, DarkCardBorder)
+            color = accent.darkCard.copy(alpha = 0.98f),
+            border = BorderStroke(1.dp, accent.border)
         ) {
             Column(
                 modifier = Modifier
@@ -419,18 +434,18 @@ Spacer(Modifier.height(20.dp))
                             Surface(
                                 modifier = Modifier.fillMaxWidth(0.88f),
                                 shape = RoundedCornerShape(12.dp),
-                                color = if (isUser) StarkCyan.copy(alpha = 0.12f)
-                                        else DarkBackground,
+                                color = if (isUser) accent.primary.copy(alpha = 0.12f)
+                                        else accent.darkBg,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isUser) StarkCyan.copy(alpha = 0.35f)
-                                    else DarkCardBorder
+                                    if (isUser) accent.primary.copy(alpha = 0.35f)
+                                    else accent.border
                                 )
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
                                     Text(
                                         if (isUser) "YOU" else "TW",
-                                        color = if (isUser) StarkCyan else StarkGold,
+                                        color = if (isUser) accent.primary else accent.secondary,
                                         fontSize = 9.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -469,7 +484,7 @@ Spacer(Modifier.height(20.dp))
                         .height(2.dp)
                         .background(
                             Brush.horizontalGradient(
-                                listOf(Color.Transparent, StarkCyan, StarkGold, StarkCyan, Color.Transparent)
+                                listOf(Color.Transparent, accent.primary, accent.secondary, accent.primary, Color.Transparent)
                             )
                         )
                 )
@@ -490,9 +505,9 @@ Spacer(Modifier.height(20.dp))
 
                     categories.forEach { (key, label, symbol) ->
                         Surface(
-                            onClick = { selectedDashboardSetting = key },
+                            onClick = { onNavigateToSettingsFolder(key) },
                             shape = RoundedCornerShape(12.dp),
-                            color = DarkCard,
+                            color = accent.darkCard,
                             border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f))
                         ) {
                             Column(
@@ -530,44 +545,21 @@ Spacer(Modifier.height(20.dp))
                 Icon(
                     Icons.Default.Tune,
                     contentDescription = "Settings",
-                    tint = StarkGold,
+                    tint = accent.secondary,
                     modifier = Modifier.size(25.dp)
                 )
             }
         }
 
-        selectedDashboardSetting?.let { folder ->
-            Dialog(onDismissRequest = { selectedDashboardSetting = null }) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 650.dp),
-                    shape = RoundedCornerShape(22.dp),
-                    color = accent.darkBg,
-                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.65f))
-                ) {
-                    AgentSettingsScreen(
-                        onBack = { selectedDashboardSetting = null },
-                        isDarkTheme = isDarkTheme,
-                        onThemeChange = onThemeChange,
-                        coreStyle = coreStyle,
-                        onCoreStyleChange = onCoreStyleChange,
-                        accent = accent,
-                        onAccentChange = onAccentChange,
-                        initialFolder = folder
-                    )
-                }
-            }
-        }
-
+        // Settings strip opens full-screen directly (no cramped popup dialog)
         Spacer(Modifier.height(4.dp))
 
         // Bottom navigation: HOME | CHAT | MIC | CAMERA | LIVE
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(18.dp),
-            color = DarkCard.copy(alpha = 0.98f),
-            border = BorderStroke(1.dp, DarkCardBorder)
+            color = accent.darkCard.copy(alpha = 0.98f),
+            border = BorderStroke(1.dp, accent.border)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 8.dp),
@@ -583,9 +575,9 @@ Spacer(Modifier.height(20.dp))
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 7.dp)) {
-                        Icon(Icons.Default.Home, "Home", tint = StarkCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Home, "Home", tint = accent.primary, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.height(4.dp))
-                        Text("HOME", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = StarkCyan)
+                        Text("HOME", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = accent.primary)
                     }
                 }
 
@@ -596,9 +588,9 @@ Spacer(Modifier.height(20.dp))
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 7.dp)) {
-                        Icon(Icons.Default.Chat, "Chat", tint = StarkCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Chat, "Chat", tint = accent.primary, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.height(4.dp))
-                        Text("CHAT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = StarkCyan)
+                        Text("CHAT", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = accent.primary)
                     }
                 }
 
@@ -619,14 +611,14 @@ Spacer(Modifier.height(20.dp))
                     },
                     modifier = Modifier.size(58.dp),
                     shape = CircleShape,
-                    color = if (isBubbleActive) StarkCyan.copy(alpha = 0.20f) else StarkGold.copy(alpha = 0.16f),
-                    border = BorderStroke(2.dp, if (isBubbleActive) StarkCyan else StarkGold)
+                    color = if (isBubbleActive) accent.primary.copy(alpha = 0.20f) else accent.secondary.copy(alpha = 0.16f),
+                    border = BorderStroke(2.dp, if (isBubbleActive) accent.primary else accent.secondary)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Default.Mic,
                             "Toggle microphone",
-                            tint = if (isBubbleActive) StarkCyan else StarkGold,
+                            tint = if (isBubbleActive) accent.primary else accent.secondary,
                             modifier = Modifier.size(29.dp)
                         )
                     }
@@ -651,9 +643,9 @@ Spacer(Modifier.height(20.dp))
                     shape = RoundedCornerShape(12.dp)
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(vertical = 7.dp)) {
-                        Icon(Icons.Default.CameraAlt, "Camera", tint = StarkCyan, modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.CameraAlt, "Camera", tint = accent.primary, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.height(4.dp))
-                        Text(if (isCameraActive) "STOP" else "CAMERA", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = StarkCyan)
+                        Text(if (isCameraActive) "STOP" else "CAMERA", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = accent.primary)
                     }
                 }
 
@@ -681,7 +673,7 @@ Spacer(Modifier.height(20.dp))
                         Icon(
                             Icons.Default.ScreenShare,
                             "Live screen sharing",
-                            tint = if (isScreenSharing) StarkGold else StarkCyan,
+                            tint = if (isScreenSharing) accent.secondary else accent.primary,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(Modifier.height(4.dp))
@@ -689,7 +681,7 @@ Spacer(Modifier.height(20.dp))
                             if (isScreenSharing) "STOP LIVE" else "LIVE",
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isScreenSharing) StarkGold else StarkCyan
+                            color = if (isScreenSharing) accent.secondary else accent.primary
                         )
                     }
                 }
@@ -700,7 +692,7 @@ Spacer(Modifier.height(20.dp))
                 "SCREEN SHARING ACTIVE",
                 modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
                 textAlign = TextAlign.Center,
-                color = StarkCyan,
+                color = accent.primary,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold
             )
@@ -728,8 +720,8 @@ private fun TelemetryCard(
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        color = DarkCard,
-        border = BorderStroke(1.dp, DarkCardBorder)
+        color = TWThemeCatalog.activeAccent.darkCard,
+        border = BorderStroke(1.dp, TWThemeCatalog.activeAccent.border)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -819,7 +811,7 @@ private fun TacticalButton(
         onClick = onClick,
         modifier = modifier,
         shape = RoundedCornerShape(16.dp),
-        color = DarkCard,
+        color = TWThemeCatalog.activeAccent.darkCard,
         border = BorderStroke(1.dp, tint.copy(alpha = 0.35f))
     ) {
         Row(

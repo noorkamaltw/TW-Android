@@ -102,6 +102,9 @@ class MainActivity : ComponentActivity() {
             val darkThemeState = remember { mutableStateOf(initial.first) }
             val coreStyleState = remember { mutableStateOf(initial.second) }
             val accentState = remember { mutableStateOf(initial.third) }
+            val appLangState = remember {
+                mutableStateOf(m8.tw.noorkamal.tw.security.SecureKeyStore.getAppLanguage(this))
+            }
             TWTheme(darkTheme = darkThemeState.value, accent = accentState.value) {
                 StarkMainScreen(
                     isDarkTheme = darkThemeState.value,
@@ -118,6 +121,11 @@ class MainActivity : ComponentActivity() {
                     onAccentChange = { acc ->
                         accentState.value = acc
                         TWThemeCatalog.saveAccent(this, acc)
+                    },
+                    appLanguage = appLangState.value,
+                    onAppLanguageChange = { lang ->
+                        appLangState.value = lang
+                        m8.tw.noorkamal.tw.security.SecureKeyStore.setAppLanguage(this, lang)
                     }
                 )
             }
@@ -132,10 +140,13 @@ fun StarkMainScreen(
     coreStyle: CoreStyle,
     onCoreStyleChange: (CoreStyle) -> Unit,
     accent: ThemeAccent,
-    onAccentChange: (ThemeAccent) -> Unit
+    onAccentChange: (ThemeAccent) -> Unit,
+    appLanguage: String,
+    onAppLanguageChange: (String) -> Unit
 ) {
-    // 0 = Command Deck, 1 = Settings
+    // 0 = Command Deck, 1 = Full-Screen Settings, 2 = Chat / Task / Coding
     var currentTab by remember { mutableIntStateOf(0) }
+    var settingsStartFolder by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = currentTab != 0) {
         currentTab = 0
@@ -165,26 +176,35 @@ fun StarkMainScreen(
             ) { tab ->
                 when (tab) {
                     0 -> StarkDashboardScreen(
-                        onNavigateToProtocols = { currentTab = 1 },
-                        onNavigateToSettings = { currentTab = 1 },
+                        onNavigateToProtocols = { settingsStartFolder = "authority"; currentTab = 1 },
+                        onNavigateToSettings = { settingsStartFolder = null; currentTab = 1 },
+                        onNavigateToSettingsFolder = { folder -> settingsStartFolder = folder; currentTab = 1 },
                         onNavigateToChat = { currentTab = 2 },
                         isDarkTheme = isDarkTheme,
                         onThemeChange = onThemeChange,
                         coreStyle = coreStyle,
                         onCoreStyleChange = onCoreStyleChange,
                         accent = accent,
-                        onAccentChange = onAccentChange
+                        onAccentChange = onAccentChange,
+                        appLanguage = appLanguage
                     )
                     1 -> AgentSettingsScreen(
-                        onBack = { currentTab = 0 },
+                        onBack = { settingsStartFolder = null; currentTab = 0 },
                         isDarkTheme = isDarkTheme,
                         onThemeChange = onThemeChange,
                         coreStyle = coreStyle,
                         onCoreStyleChange = onCoreStyleChange,
                         accent = accent,
-                        onAccentChange = onAccentChange
+                        onAccentChange = onAccentChange,
+                        appLanguage = appLanguage,
+                        onAppLanguageChange = onAppLanguageChange,
+                        initialFolder = settingsStartFolder
                     )
-                    2 -> ChatPage(onBack = { currentTab = 0 })
+                    2 -> ChatPage(
+                        onBack = { currentTab = 0 },
+                        accent = accent,
+                        appLanguage = appLanguage
+                    )
                 }
             }
         }
