@@ -649,22 +649,6 @@ fun AgentSettingsScreen(
             if (selectedFolder == "announce") {
                 SectionHeader("Announce Controls", Icons.Default.Campaign)
 
-                val allAnnounceOn = autoReadMsgAnnounce || callAnnounceEnabled
-                SwitchRow(
-                    icon = Icons.Default.VolumeUp,
-                    title = "Announce Toggle (All)",
-                    subtitle = "Master switch to turn both call & message voice announcements on/off",
-                    checked = allAnnounceOn,
-                    iconColor = accent.primary
-                ) { enabled ->
-                    autoReadMsgAnnounce = enabled
-                    callAnnounceEnabled = enabled
-                    SecureKeyStore.setAutoReadDraftEnabled(context, enabled)
-                    SecureKeyStore.setIncomingCallAnnouncerEnabled(context, enabled)
-                }
-
-                Spacer(Modifier.height(6.dp))
-
                 SwitchRow(
                     icon = Icons.Default.PhoneInTalk,
                     title = "Call Announce",
@@ -679,7 +663,7 @@ fun AgentSettingsScreen(
                 SwitchRow(
                     icon = Icons.Default.NotificationsActive,
                     title = "Message Announce",
-                    subtitle = "Read incoming messages aloud using Gemini TTS (phone TTS fallback)",
+                    subtitle = "Deliver incoming messages to the TW Bubble so you can hear & command replies",
                     checked = autoReadMsgAnnounce,
                     iconColor = accent.secondary
                 ) { enabled ->

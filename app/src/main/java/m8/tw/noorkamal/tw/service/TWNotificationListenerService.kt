@@ -297,9 +297,11 @@ class TWNotificationListenerService : NotificationListenerService() {
                         canReply = replyAction != null
                     )
 
-                // Read sender + message ONLY (no auto-draft unless user asks)
-                val speakMsg = "New message on $appName from $sender: $snippet."
-                m8.tw.noorkamal.tw.system.SmartVoiceHub.speak(this, speakMsg)
+                // Route incoming notification directly into TW Bubble system (removed old one-way TTS announcer)
+                // so the user hears it AND can immediately command what to do (reply/draft/ignore/call).
+                m8.tw.noorkamal.tw.service.FloatingBubbleService.announceNotificationViaBubble(
+                    this, appName, sender, snippet
+                )
             }
         }
     }

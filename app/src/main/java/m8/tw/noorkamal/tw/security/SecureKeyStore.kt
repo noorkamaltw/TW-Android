@@ -45,6 +45,7 @@ object SecureKeyStore {
     private const val KEY_CUSTOM_PERSONALITY = "tw_custom_personality"
     private const val KEY_ASSISTANT_MODE = "tw_assistant_mode"
     private const val KEY_EXTERNAL_MEMORY = "tw_external_memory"
+    private const val KEY_BUBBLE_HIDE_CAPTION = "bubble_hide_caption"
 
     @Volatile
     private var cachedPrefs: android.content.SharedPreferences? = null
@@ -392,6 +393,13 @@ object SecureKeyStore {
 
     fun setExternalMemory(context: Context, text: String) {
         getEncryptedPrefs(context).edit().putString(KEY_EXTERNAL_MEMORY, text.trim()).apply()
+    }
+
+    fun isBubbleCaptionHidden(context: Context): Boolean =
+        getEncryptedPrefs(context).getBoolean(KEY_BUBBLE_HIDE_CAPTION, false)
+
+    fun setBubbleCaptionHidden(context: Context, hidden: Boolean) {
+        getEncryptedPrefs(context).edit().putBoolean(KEY_BUBBLE_HIDE_CAPTION, hidden).apply()
     }
 
     fun buildPersonalizationBlock(context: Context): String {

@@ -67,9 +67,14 @@ class WakeWordDetector(
         cancelPendingRestart()
         mainHandler.post {
             try {
+                // Fully destroy recognizer so Android releases the mic & audio focus immediately
+                // (prevents music/video playback from pausing on OEM ROMs).
                 speechRecognizer?.stopListening()
                 speechRecognizer?.cancel()
+                speechRecognizer?.destroy()
             } catch (_: Exception) {}
+            speechRecognizer = null
+            restoreBeepStreams()
         }
     }
 
@@ -225,6 +230,17 @@ class WakeWordDetector(
 
     private fun startListeningInternal() {
         if (!isListeningActive.get() || isPaused.get()) return
+        // NEVER hijack mic / audio focus while music or media playback is active on the phone!
+        if (audioManager?.isMusicActive == true) {
+            try {
+                speechRecognizer?.cancel()
+                speechRecognizer?.destroy()
+            } catch (_: Exception) {}
+            speechRecognizer = null
+            restoreBeepStreams()
+            scheduleRestart(3000L)
+            return
+        }
         val recognizer = speechRecognizer ?: run {
             initRecognizerAndListen()
             return

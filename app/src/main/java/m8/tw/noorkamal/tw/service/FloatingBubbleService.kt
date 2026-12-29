@@ -91,6 +91,42 @@ class FloatingBubbleService : Service() {
         @Volatile
         private var serviceInstance: FloatingBubbleService? = null
 
+        /**
+         * Routes incoming notifications directly into the TW Bubble system
+         * so the user hears the notification AND can immediately give commands (reply/draft/call/ignore).
+         * Replaces the old one-way background TTS announcer.
+         */
+        fun announceNotificationViaBubble(
+            context: Context,
+            appName: String,
+            sender: String,
+            message: String
+        ) {
+            val svc = serviceInstance ?: return
+            svc.scope.launch(Dispatchers.Main) {
+                val display = "📩 $appName • $sender: $message"
+                svc.addSubtitle(display)
+
+                // If user manually put TW into Standby, keep mic 100% free (no audio/mic hijack!)
+                if (svc.isInStandby) return@launch
+
+                val prompt = "Incoming notification on $appName from $sender: \"$message\". " +
+                    "Read the sender name and message briefly in one sentence, then listen silently for my command (do NOT auto-draft a reply unless I ask)."
+
+                val engine = svc.geminiLiveEngine
+                if (engine?.isRunning() == true) {
+                    engine.sendText(prompt)
+                } else {
+                    svc.wakeWordDetector?.pause()
+                    svc.arcReactorView?.syncFromCatalog()
+                    svc.arcReactorView?.setState(ArcReactorView.State.LISTENING)
+                    svc.animateBubble(true)
+                    engine?.setPendingPrompt(prompt)
+                    engine?.startSession()
+                }
+            }
+        }
+
         fun sendScreenFrame(bytes: ByteArray): Boolean {
             return serviceInstance?.geminiLiveEngine?.sendScreenFrame(bytes) == true
         }
@@ -119,6 +155,7 @@ class FloatingBubbleService : Service() {
 
     private var isListening = false
     private var isProcessingCommand = false
+    private var isInStandby = false
     private var recordingJob: Job? = null
     private var audioRecord: AudioRecord? = null
     private val subtitleHistory = mutableListOf<String>()
@@ -225,13 +262,17 @@ class FloatingBubbleService : Service() {
             }
             onSessionEnded = {
                 scope.launch(Dispatchers.Main) {
-                    DashboardChatBridge.updateCoreStatus("TAP TO INITIALIZE")
+                    DashboardChatBridge.updateCoreStatus(if (isInStandby) "STANDBY" else "TAP TO INITIALIZE")
                     arcReactorView?.syncFromCatalog()
                     arcReactorView?.setState(ArcReactorView.State.IDLE)
                     animateBubble(false)
                     stopThinkingAnimation()
-                    // Give Android AudioRecord HAL time to fully release the mic before restarting WakeWord
-                    wakeWordDetector?.resume(delayMs = 700L)
+                    if (isInStandby) {
+                        // In explicit Standby: fully release mic & stop recognition so music never pauses!
+                        wakeWordDetector?.stop()
+                    } else {
+                        wakeWordDetector?.resume(delayMs = 700L)
+                    }
                 }
             }
         }
@@ -287,6 +328,7 @@ class FloatingBubbleService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START -> {
+                isInStandby = false
                 val mode = SecureKeyStore.getEngineMode(applicationContext)
                 if (mode == SecureKeyStore.ENGINE_GEMINI_LIVE) {
                     // Dashboard MIC/Arc Reactor starts a live conversation immediately.
@@ -575,13 +617,35 @@ class FloatingBubbleService : Service() {
             menu.addView(item)
         }
 
-        addOption("⏻  Stop TW Agent", 0xFFFF6B6B.toInt()) {
-            stopAgentAndService()
+        val captionHidden = SecureKeyStore.isBubbleCaptionHidden(applicationContext)
+
+        addOption(
+            if (isInStandby) "▶  Resume from Standby" else "💤  Standby (Release Mic)",
+            if (isInStandby) 0xFF22D3A6.toInt() else 0xFFFFB830.toInt()
+        ) {
+            toggleStandbyMode()
+        }
+
+        addOption(
+            if (captionHidden) "💬  Show Caption (OFF → ON)" else "🚫  Hide Caption (ON → OFF)",
+            0xFF38BDF8.toInt()
+        ) {
+            val nextHidden = !SecureKeyStore.isBubbleCaptionHidden(applicationContext)
+            SecureKeyStore.setBubbleCaptionHidden(applicationContext, nextHidden)
+            if (nextHidden) {
+                clearSubtitles()
+            } else {
+                addSubtitle("💬 Captions visible")
+            }
         }
 
         addOption("◉  Hide Bubble", 0xFFE2E8F0.toInt()) {
             // Hide only the overlay. Agent, wake-word listener and microphone remain active.
             removeBubbleOverlay()
+        }
+
+        addOption("⏻  Stop TW Agent", 0xFFFF6B6B.toInt()) {
+            stopAgentAndService()
         }
 
         val params = WindowManager.LayoutParams(
@@ -767,9 +831,35 @@ class FloatingBubbleService : Service() {
     // === Subtitle System ===
     // =========================================================================
 
+    private fun toggleStandbyMode() {
+        if (!isInStandby) {
+            // Enter FULL Standby: stop session + recording + WakeWordDetector so ZERO mic is held!
+            isInStandby = true
+            try { wakeWordDetector?.stop() } catch (_: Exception) {}
+            try { stopRecording() } catch (_: Exception) {}
+            try { geminiLiveEngine?.stopSession() } catch (_: Exception) {}
+            isListening = false
+            isProcessingCommand = false
+            stopThinkingAnimation()
+            animateBubble(false)
+            arcReactorView?.syncFromCatalog()
+            arcReactorView?.setState(ArcReactorView.State.IDLE)
+            DashboardChatBridge.updateCoreStatus("STANDBY")
+            addSubtitle("💤 Standby ON — mic released")
+        } else {
+            // Resume from Standby: bring WakeWord listener & active state back
+            isInStandby = false
+            DashboardChatBridge.updateCoreStatus("TAP TO INITIALIZE")
+            wakeWordDetector?.resume(delayMs = 200L)
+            addSubtitle("⚡ Standby OFF — ready")
+        }
+    }
+
     private var subtitleFadeJob: Job? = null
 
     private fun addSubtitle(text: String) {
+        if (SecureKeyStore.isBubbleCaptionHidden(applicationContext)) return
+
         val obsolete = listOf(
             "gemini live se connect ho rahai",
             "setup bheja ja raha hai",
