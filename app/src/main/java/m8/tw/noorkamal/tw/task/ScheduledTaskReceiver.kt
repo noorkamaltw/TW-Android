@@ -136,6 +136,11 @@ class ScheduledTaskReceiver : BroadcastReceiver() {
                 else -> "FAILED"
             }
             store.updateTaskStatus(taskId, finalStatus)
+            TwActivityLog.add(
+                context,
+                task.platform,
+                if (ok) "Done: $resultMsg" else "Not completed: $resultMsg"
+            )
             postNotification(context, taskId.hashCode(), if (ok) "TW Task Done" else "TW Task Update", resultMsg)
             return ok to resultMsg
         }

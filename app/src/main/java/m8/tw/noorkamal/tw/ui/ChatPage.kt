@@ -18,6 +18,7 @@ import m8.tw.noorkamal.tw.system.FileManagerBridge
 import m8.tw.noorkamal.tw.system.LocalWebServer
 import m8.tw.noorkamal.tw.task.NaturalTaskParser
 import m8.tw.noorkamal.tw.task.TaskScheduler
+import m8.tw.noorkamal.tw.task.TwActivityLog
 
 import android.speech.tts.UtteranceProgressListener
 
@@ -118,6 +119,7 @@ fun ChatPage(
     var forcedScheduleAt by remember { mutableStateOf<Long?>(null) }
     var platformMenuExpanded by remember { mutableStateOf(false) }
     var taskList by remember { mutableStateOf(listOf<ConversationHistoryStore.TaskEntry>()) }
+    var activityNotes by remember { mutableStateOf(listOf<TwActivityLog.NoteItem>()) }
     var tasksRefreshKey by remember { mutableStateOf(0) }
     val initCal = remember { java.util.Calendar.getInstance() }
     var taskDay by remember { mutableStateOf(String.format("%02d", initCal.get(java.util.Calendar.DAY_OF_MONTH))) }
@@ -175,6 +177,7 @@ fun ChatPage(
     LaunchedEffect(selectedMode, tasksRefreshKey) {
         if (selectedMode == "TASK") {
             taskList = withContext(Dispatchers.IO) { store.getTasks() }
+            activityNotes = withContext(Dispatchers.IO) { TwActivityLog.list(context) }
         }
     }
 
@@ -579,9 +582,73 @@ fun ChatPage(
                     )
                 }
 
+                // 5) ACTIVITY & CHECK NOTES BOX (msg sent/not sent, Play Store updates, new emails, check details)
+                Column(
+                    Modifier.fillMaxWidth()
+                        .background(panel, RoundedCornerShape(14.dp))
+                        .border(1.dp, accent.secondary.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "ACTIVITY & CHECK NOTES",
+                            color = accent.secondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (activityNotes.isNotEmpty()) {
+                            TextButton(
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                onClick = {
+                                    TwActivityLog.clear(context)
+                                    activityNotes = emptyList()
+                                }
+                            ) {
+                                Text("CLEAR", color = Color(0xFFFF7A7A), fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    if (activityNotes.isEmpty()) {
+                        Text(
+                            "No notes yet. When TW sends/checks a message, checks Play Store updates, or checks new emails, the exact details will appear here.",
+                            color = Color.LightGray.copy(alpha = 0.78f),
+                            fontSize = 11.5.sp
+                        )
+                    } else {
+                        activityNotes.take(15).forEach { note ->
+                            Column(
+                                Modifier.fillMaxWidth()
+                                    .background(bg, RoundedCornerShape(10.dp))
+                                    .border(1.dp, accent.border, RoundedCornerShape(10.dp))
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        note.category.uppercase(),
+                                        color = cyan,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(note.formattedTime(), color = Color.Gray, fontSize = 10.sp)
+                                }
+                                Text(note.detail, color = Color.White, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
                 // Helpful exact alarm / lockscreen note
                 Text(
-                    "Note: Uses exact AlarmManager wake-up. SMS & Calls run even when locked. For WhatsApp/Business messages keep Battery Optimization 'Unrestricted'.",
+                    "Note: SMS & Calls run even when locked. For WhatsApp/Business messages keep Battery Optimization 'Unrestricted'.",
                     color = Color.Gray,
                     fontSize = 10.5.sp
                 )
@@ -614,11 +681,20 @@ fun ChatPage(
                             target.isNotBlank() -> "${task.platform} ($type) → $target"
                             else -> msg
                         }
+                        val friendlyLabel = when (task.status) {
+                            "COMPLETED" -> "Sent / Done"
+                            "RUNNING" -> "Working..."
+                            "PENDING" -> "Scheduled"
+                            "PENDING_UNLOCK" -> "Waiting for unlock"
+                            "FAILED", "NEEDS_REVIEW" -> "Needs check"
+                            "CANCELLED" -> "Cancelled"
+                            else -> task.status
+                        }
                         val statusColor = when (task.status) {
                             "COMPLETED" -> Color(0xFF22D3A6)
                             "RUNNING" -> cyan
-                            "PENDING" -> Color(0xFFFFB830)
-                            "FAILED" -> Color(0xFFFF6B81)
+                            "PENDING", "PENDING_UNLOCK" -> Color(0xFFFFB830)
+                            "FAILED", "NEEDS_REVIEW" -> Color(0xFFFF6B81)
                             else -> Color.LightGray
                         }
                         val timeText = NaturalTaskParser.formatSchedule(task.scheduledAt).third
@@ -634,7 +710,7 @@ fun ChatPage(
                                 Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(task.status, color = statusColor, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text(friendlyLabel, color = statusColor, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                 Text(timeText, color = Color.LightGray, fontSize = 10.5.sp)
                             }
                             Text(title, color = Color.White, fontSize = 12.5.sp)

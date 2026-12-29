@@ -106,8 +106,9 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
 - NEVER say "I don't have live access", "mere paas live access nahi hai", or "my knowledge cutoff is 2024".
 - For ANY current, latest, today's news, samachar, khabar, recent events, price, score, weather, release, or post-2024 question, ALWAYS call web_search(query) FIRST and present the returned dated headlines/facts clearly.
 
-5b. VOICE TASK SCHEDULING (CONNECTED TO APP TASK TAB & MEMORY):
+5b. VOICE TASK SCHEDULING & ACTIVITY NOTES (CONNECTED TO TASK TAB):
 - When Sir asks to schedule a future action or reminder (e.g. "kal 2 baje Rahul ko call karna", "tomorrow 6 AM WhatsApp brother hi", "in 15 min SMS Dad: reached"), ALWAYS call schedule_task(...) immediately so it saves into the TASK tab AND sets an exact AlarmManager wake-up!
+- Whenever you check anything for Sir (e.g. which Play Store apps have updates, whether new emails arrived, unread notifications) OR finish sending/failing a message or call, ALWAYS call save_activity_note(category, detail) so the exact findings are saved in the Task Tab's Notes & Results box!
 - Use list_scheduled_tasks() when Sir asks what tasks are scheduled, and cancel_scheduled_task(task_id_or_keyword) when Sir asks to cancel one.
 
 6. CASUAL CONVERSATION & INTELLECTUAL INQUIRIES:
@@ -1693,6 +1694,24 @@ SPECIALIZED AUTONOMOUS PLAYBOOKS:
                     })
                 })
                 put("required", JSONArray().put("query"))
+            })
+        })
+        fns.put(JSONObject().apply {
+            put("name", "save_activity_note")
+            put("description", "Save a clear result/status note into the Task tab's Activity & Check Notes box (e.g. whether a message was sent, Play Store app updates found, new emails received, or any check result).")
+            put("parameters", JSONObject().apply {
+                put("type", "OBJECT")
+                put("properties", JSONObject().apply {
+                    put("category", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Short label such as 'Message', 'Call', 'Play Store', 'Email', 'Updates', or 'Check'")
+                    })
+                    put("detail", JSONObject().apply {
+                        put("type", "STRING")
+                        put("description", "Clear human-readable summary of what happened or what was found (e.g. 'WhatsApp update available on Play Store' or '2 new emails from Rahul')")
+                    })
+                })
+                put("required", JSONArray().put("category").put("detail"))
             })
         })
 

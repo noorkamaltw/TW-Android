@@ -1038,9 +1038,20 @@ AUTONOMOUS OPERATING DIRECTIVES:
                 }
                 if (match != null) {
                     m8.tw.noorkamal.tw.task.TaskScheduler.cancel(context, match.id)
+                    m8.tw.noorkamal.tw.task.TwActivityLog.add(context, "Task", "Cancelled: ${match.platform}")
                     "✅ Cancelled task: ${match.platform} (${match.details.replace("||", " → ")})"
                 } else {
                     "❌ No pending task matched '$q'."
+                }
+            }
+            "save_activity_note" -> {
+                val category = args.optString("category", "Check").trim().ifBlank { "Check" }
+                val detail = args.optString("detail").trim()
+                if (detail.isBlank()) {
+                    "❌ Note detail is empty."
+                } else {
+                    m8.tw.noorkamal.tw.task.TwActivityLog.add(context, category, detail)
+                    "✅ Noted in Task Results: [$category] $detail"
                 }
             }
             "web_search" -> {
@@ -1169,12 +1180,15 @@ AUTONOMOUS OPERATING DIRECTIVES:
             }
             "send_whatsapp_message" -> {
                 val targetApp = args.optString("app").ifBlank { "whatsapp" }
-                TelecomBridge.sendWhatsAppMessage(
+                val contact = args.optString("contact_or_number")
+                val msg = args.optString("message")
+                val res = TelecomBridge.sendWhatsAppMessage(context, contact, msg, targetApp)
+                m8.tw.noorkamal.tw.task.TwActivityLog.add(
                     context,
-                    args.optString("contact_or_number"),
-                    args.optString("message"),
-                    targetApp
+                    if (targetApp.contains("business", true)) "WhatsApp Business" else "WhatsApp",
+                    if (res.startsWith("✅")) "Sent to $contact: \"$msg\"" else "Not sent to $contact — $res"
                 )
+                res
             }
             "make_imo_call" -> {
                 TelecomBridge.makeMessagingAppCall(
@@ -1194,7 +1208,13 @@ AUTONOMOUS OPERATING DIRECTIVES:
             "send_sms" -> {
                 val target = args.optString("contact_or_number")
                 val msg = args.optString("message")
-                TelecomBridge.sendSms(context, target, msg)
+                val res = TelecomBridge.sendSms(context, target, msg)
+                m8.tw.noorkamal.tw.task.TwActivityLog.add(
+                    context,
+                    "SMS",
+                    if (res.startsWith("✅")) "Sent to $target: \"$msg\"" else "Not sent to $target — $res"
+                )
+                res
             }
             "analyze_current_screen" -> {
                 val question = args.optString("question", "What is displayed on the screen?")
@@ -1399,7 +1419,7 @@ AUTONOMOUS OPERATING DIRECTIVES:
             "read_latest_otp", "get_recent_notifications", "search_contacts",
             "write_file", "read_file", "list_directory", "manage_web_server",
             "answer_incoming_call", "reject_incoming_call", "draft_reply_to_last", "send_draft_reply",
-            "schedule_task", "list_scheduled_tasks", "cancel_scheduled_task"
+            "schedule_task", "list_scheduled_tasks", "cancel_scheduled_task", "save_activity_note"
         )
         val freshUiJson = if (!skipUiRefresh) {
             val freshRoot = service?.getRootNode()
