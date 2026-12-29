@@ -41,8 +41,8 @@ android {
         applicationId = "m8.tw.noorkamal.tw"
         minSdk = 24
         targetSdk = 36
-        versionCode = 7
-        versionName = "2.5.0"
+        versionCode = (System.getenv("TW_VERSION_CODE")?.toIntOrNull() ?: 18)
+        versionName = (System.getenv("TW_VERSION_NAME") ?: "2.6.0")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
