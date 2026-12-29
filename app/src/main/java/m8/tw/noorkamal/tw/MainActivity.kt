@@ -171,7 +171,9 @@ fun StarkMainScreen(
                         isDarkTheme = isDarkTheme,
                         onThemeChange = onThemeChange,
                         coreStyle = coreStyle,
-                        accent = accent
+                        onCoreStyleChange = onCoreStyleChange,
+                        accent = accent,
+                        onAccentChange = onAccentChange
                     )
                     1 -> AgentSettingsScreen(
                         onBack = { currentTab = 0 },

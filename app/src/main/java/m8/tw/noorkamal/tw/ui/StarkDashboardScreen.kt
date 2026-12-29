@@ -72,7 +72,9 @@ fun StarkDashboardScreen(
     isDarkTheme: Boolean,
     onThemeChange: (Boolean) -> Unit,
     coreStyle: CoreStyle = TWThemeCatalog.activeCoreStyle,
-    accent: ThemeAccent = TWThemeCatalog.activeAccent
+    onCoreStyleChange: (CoreStyle) -> Unit = {},
+    accent: ThemeAccent = TWThemeCatalog.activeAccent,
+    onAccentChange: (ThemeAccent) -> Unit = {}
 ) {
     val context = LocalContext.current
     var isCameraActive by remember { mutableStateOf(false) }
@@ -167,7 +169,7 @@ fun StarkDashboardScreen(
                 val step = 40.dp.toPx()
                 for (x in 0..(size.width / step).toInt()) {
                     drawLine(
-                        color = StarkCyan.copy(alpha = gridAlpha),
+                        color = accent.primary.copy(alpha = gridAlpha),
                         start = Offset(x * step, 0f),
                         end = Offset(x * step, size.height),
                         strokeWidth = 1f
@@ -175,7 +177,7 @@ fun StarkDashboardScreen(
                 }
                 for (y in 0..(size.height / step).toInt()) {
                     drawLine(
-                        color = StarkCyan.copy(alpha = gridAlpha),
+                        color = accent.primary.copy(alpha = gridAlpha),
                         start = Offset(0f, y * step),
                         end = Offset(size.width, y * step),
                         strokeWidth = 1f
@@ -356,7 +358,7 @@ Column(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 2.sp,
-                    color = if (isBubbleActive) StarkCyan else StarkGold
+                    color = if (isBubbleActive) accent.primary else accent.secondary
                 )
 
                 Spacer(Modifier.height(4.dp))
@@ -491,7 +493,7 @@ Spacer(Modifier.height(20.dp))
                             onClick = { selectedDashboardSetting = key },
                             shape = RoundedCornerShape(12.dp),
                             color = DarkCard,
-                            border = BorderStroke(1.dp, StarkCyan.copy(alpha = 0.45f))
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f))
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp),
@@ -500,7 +502,7 @@ Spacer(Modifier.height(20.dp))
                                 Icon(
                                     symbol,
                                     contentDescription = label,
-                                    tint = StarkCyan,
+                                    tint = accent.primary,
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Spacer(Modifier.height(5.dp))
@@ -541,13 +543,17 @@ Spacer(Modifier.height(20.dp))
                         .fillMaxWidth()
                         .heightIn(max = 650.dp),
                     shape = RoundedCornerShape(22.dp),
-                    color = DarkBackground,
-                    border = BorderStroke(1.dp, StarkCyan.copy(alpha = 0.65f))
+                    color = accent.darkBg,
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.65f))
                 ) {
                     AgentSettingsScreen(
                         onBack = { selectedDashboardSetting = null },
                         isDarkTheme = isDarkTheme,
                         onThemeChange = onThemeChange,
+                        coreStyle = coreStyle,
+                        onCoreStyleChange = onCoreStyleChange,
+                        accent = accent,
+                        onAccentChange = onAccentChange,
                         initialFolder = folder
                     )
                 }

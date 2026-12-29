@@ -670,18 +670,10 @@ fun AgentSettingsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(modifier = Modifier.size(38.dp)) {
-                                        AndroidView(
-                                            factory = { ctx ->
-                                                ArcReactorView(ctx).apply {
-                                                    setCoreStyle(style)
-                                                    setCoreColors(accent.primaryInt, accent.secondaryInt, accent.glowInt)
-                                                }
-                                            },
-                                            update = { view ->
-                                                view.setCoreStyle(style)
-                                                view.setCoreColors(accent.primaryInt, accent.secondaryInt, accent.glowInt)
-                                            },
-                                            modifier = Modifier.fillMaxSize()
+                                        CoreMiniPreview(
+                                            style = style,
+                                            primary = accent.primary,
+                                            secondary = accent.secondary
                                         )
                                     }
                                     Spacer(Modifier.width(8.dp))
@@ -777,6 +769,15 @@ fun AgentSettingsScreen(
 
             if (selectedFolder == "customize") {
                 SectionHeader("Customize TW", Icons.Default.RecordVoiceOver)
+                SettingsRow(
+                    Icons.Default.Palette,
+                    "Arc Reactor Cores & Colors",
+                    "${coreStyle.label} • ${accent.name} (${CoreStyle.entries.size} cores)",
+                    accent.primary
+                ) {
+                    selectedFolder = "theme"
+                }
+                Spacer(Modifier.height(6.dp))
                 if (engineMode == SecureKeyStore.ENGINE_GEMINI_LIVE) {
                 // Gemini Live Voice Selector
                 Surface(
@@ -969,6 +970,145 @@ private fun ProviderApiCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CoreMiniPreview(
+    style: CoreStyle,
+    primary: Color,
+    secondary: Color
+) {
+    androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val r = (minOf(cx, cy) * 0.90f).coerceAtLeast(4f)
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = (r * 0.11f).coerceAtLeast(1.8f))
+
+        drawCircle(color = Color(0xFF0A1220), radius = r)
+        drawCircle(color = primary.copy(alpha = 0.85f), radius = r - 1f, style = stroke)
+
+        when (style) {
+            CoreStyle.MARK_VII, CoreStyle.TURBINE_16 -> {
+                val n = if (style == CoreStyle.MARK_VII) 10 else 16
+                val slant = if (style == CoreStyle.MARK_VII) 0.0 else 0.35
+                for (i in 0 until n) {
+                    val a1 = i * 2.0 * Math.PI / n
+                    val a2 = a1 + slant
+                    drawLine(
+                        color = primary,
+                        start = androidx.compose.ui.geometry.Offset(
+                            cx + (r * 0.45f * kotlin.math.cos(a1)).toFloat(),
+                            cy + (r * 0.45f * kotlin.math.sin(a1)).toFloat()
+                        ),
+                        end = androidx.compose.ui.geometry.Offset(
+                            cx + (r * 0.78f * kotlin.math.cos(a2)).toFloat(),
+                            cy + (r * 0.78f * kotlin.math.sin(a2)).toFloat()
+                        ),
+                        strokeWidth = if (n == 10) r * 0.12f else r * 0.07f
+                    )
+                }
+            }
+            CoreStyle.NANO_TRI, CoreStyle.HEX_MATRIX, CoreStyle.DIAMOND_CUT -> {
+                val sides = when (style) {
+                    CoreStyle.NANO_TRI -> 3
+                    CoreStyle.HEX_MATRIX -> 6
+                    else -> 4
+                }
+                val p = androidx.compose.ui.graphics.Path()
+                for (i in 0 until sides) {
+                    val a = i * 2.0 * Math.PI / sides - Math.PI / 2.0
+                    val x = cx + (r * 0.74f * kotlin.math.cos(a)).toFloat()
+                    val y = cy + (r * 0.74f * kotlin.math.sin(a)).toFloat()
+                    if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                }
+                p.close()
+                drawPath(p, color = primary, style = stroke)
+                val p2 = androidx.compose.ui.graphics.Path()
+                for (i in 0 until sides) {
+                    val a = i * 2.0 * Math.PI / sides - Math.PI / 2.0 + Math.PI / sides
+                    val x = cx + (r * 0.52f * kotlin.math.cos(a)).toFloat()
+                    val y = cy + (r * 0.52f * kotlin.math.sin(a)).toFloat()
+                    if (i == 0) p2.moveTo(x, y) else p2.lineTo(x, y)
+                }
+                p2.close()
+                drawPath(p2, color = secondary, style = stroke)
+            }
+            CoreStyle.ATOM_ORBIT, CoreStyle.INFINITY_RING -> {
+                drawOval(
+                    color = primary,
+                    topLeft = androidx.compose.ui.geometry.Offset(cx - r * 0.76f, cy - r * 0.30f),
+                    size = androidx.compose.ui.geometry.Size(r * 1.52f, r * 0.60f),
+                    style = stroke
+                )
+                drawOval(
+                    color = secondary,
+                    topLeft = androidx.compose.ui.geometry.Offset(cx - r * 0.30f, cy - r * 0.76f),
+                    size = androidx.compose.ui.geometry.Size(r * 0.60f, r * 1.52f),
+                    style = stroke
+                )
+            }
+            CoreStyle.CROSSHAIR -> {
+                drawCircle(color = primary, radius = r * 0.65f, style = stroke)
+                for (i in 0 until 4) {
+                    val a = i * Math.PI / 2.0
+                    drawLine(
+                        color = secondary,
+                        start = androidx.compose.ui.geometry.Offset(
+                            cx + (r * 0.42f * kotlin.math.cos(a)).toFloat(),
+                            cy + (r * 0.42f * kotlin.math.sin(a)).toFloat()
+                        ),
+                        end = androidx.compose.ui.geometry.Offset(
+                            cx + (r * 0.85f * kotlin.math.cos(a)).toFloat(),
+                            cy + (r * 0.85f * kotlin.math.sin(a)).toFloat()
+                        ),
+                        strokeWidth = r * 0.1f
+                    )
+                }
+            }
+            CoreStyle.PULSE_WAVE -> {
+                drawCircle(color = primary, radius = r * 0.74f, style = stroke)
+                drawCircle(color = secondary, radius = r * 0.52f, style = stroke)
+            }
+            CoreStyle.STAR_NOVA -> {
+                val p = androidx.compose.ui.graphics.Path()
+                for (i in 0 until 16) {
+                    val rad = if (i % 2 == 0) r * 0.80f else r * 0.42f
+                    val a = i * Math.PI / 8.0
+                    val x = cx + (rad * kotlin.math.cos(a)).toFloat()
+                    val y = cy + (rad * kotlin.math.sin(a)).toFloat()
+                    if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                }
+                p.close()
+                drawPath(p, color = primary, style = stroke)
+            }
+            CoreStyle.SPLIT_SHIELD -> {
+                drawArc(
+                    color = primary, startAngle = -40f, sweepAngle = 110f, useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(cx - r * 0.72f, cy - r * 0.72f),
+                    size = androidx.compose.ui.geometry.Size(r * 1.44f, r * 1.44f), style = stroke
+                )
+                drawArc(
+                    color = secondary, startAngle = 140f, sweepAngle = 110f, useCenter = false,
+                    topLeft = androidx.compose.ui.geometry.Offset(cx - r * 0.72f, cy - r * 0.72f),
+                    size = androidx.compose.ui.geometry.Size(r * 1.44f, r * 1.44f), style = stroke
+                )
+            }
+            CoreStyle.BINARY_DOTS -> {
+                for (i in 0 until 12) {
+                    val a = i * 2.0 * Math.PI / 12.0
+                    drawCircle(
+                        color = if (i % 3 == 0) secondary else primary,
+                        radius = r * 0.11f,
+                        center = androidx.compose.ui.geometry.Offset(
+                            cx + (r * 0.68f * kotlin.math.cos(a)).toFloat(),
+                            cy + (r * 0.68f * kotlin.math.sin(a)).toFloat()
+                        )
+                    )
+                }
+            }
+        }
+        drawCircle(color = Color.White, radius = r * 0.22f)
     }
 }
 
